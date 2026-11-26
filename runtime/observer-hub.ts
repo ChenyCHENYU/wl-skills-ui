@@ -44,6 +44,7 @@ function mutationOptions(
   const values = [...subscriptions];
   const options: MutationObserverInit = {
     attributes: values.some((item) => item.options.attributes),
+    attributeOldValue: values.some((item) => item.options.attributeOldValue),
     characterData: values.some((item) => item.options.characterData),
     childList: values.some((item) => item.options.childList),
     subtree: values.some((item) => item.options.subtree),

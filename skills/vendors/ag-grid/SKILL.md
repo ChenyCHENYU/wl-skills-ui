@@ -24,6 +24,8 @@ Skin/历史项目必须在 `main.ts` 引入一次
 > hover。业务代码不要重写 `.ag-row-hover`、`.ag-row-selected` 或对应 AG
 > Grid 主题变量，也不要为了行状态修改编辑控件、校验态和语义单元格背景。
 
+遇到右侧留白、空值列被拉宽或关键字段显示不全时，按[内容列宽](../../docs/table-content-widths.md)检查真实可见列和历史配置。固定尺寸横条和滚动范围按[浏览器验收](../../standards/ui/07-runtime-acceptance.md#滚动条样式)逐个表格启用。
+
 ---
 
 ## 标准列定义写法

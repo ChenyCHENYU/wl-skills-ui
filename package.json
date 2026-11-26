@@ -1,6 +1,6 @@
 {
   "name": "@agile-team/wl-skills-ui",
-  "version": "1.22.4",
+  "version": "1.22.5",
   "description": "企业级 UI 风格对齐框架 — Vue + Element Plus 双模式、任务路由与真实检查回执（tokens / element / vendors / layouts / runtime / scanner / fixer / skills）",
   "type": "module",
   "main": "./es/index.js",
@@ -61,7 +61,7 @@
     "sync:tokens": "node -e \"import('fs').then(fs=>fs.copyFileSync('design/tokens/base.css','dist/tokens.css'))\"",
     "test": "node --test scanner/__tests__/*.test.mjs runtime/__tests__/*.test.mjs bin/__tests__/*.test.mjs",
     "test:visual": "playwright test --config tests/visual/playwright.config.ts",
-    "test:visual:contracts": "playwright test --config tests/visual/playwright.config.ts tests/visual/specs/browser-compat.spec.ts",
+    "test:visual:contracts": "playwright test --config tests/visual/playwright.config.ts tests/visual/specs/browser-compat.spec.ts tests/visual/specs/scroll-lifecycle.spec.ts tests/visual/specs/scrollbar-contract.spec.ts",
     "test:visual:ui": "playwright test --config tests/visual/playwright.config.ts --ui",
     "test:visual:update": "playwright test --config tests/visual/playwright.config.ts --update-snapshots",
     "check:scss": "node scripts/check-scss.mjs",

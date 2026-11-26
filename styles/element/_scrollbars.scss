@@ -1,0 +1,37 @@
+@use "../scrollbar";
+
+html [data-wl-ui-scrollbar="horizontal"] {
+  @include scrollbar.horizontal-thumb;
+}
+
+[data-wl-ui-scrollbar="hidden"] {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.el-table[data-wl-ui-scrollbar="table"] {
+  > .el-table__inner-wrapper > .el-table__body-wrapper > .el-scrollbar > .el-scrollbar__bar.is-horizontal,
+  > .el-table__body-wrapper > .el-scrollbar > .el-scrollbar__bar.is-horizontal {
+    height: var(--wl-ui-scrollbar-size, 8px);
+
+    > .el-scrollbar__thumb {
+      clip-path: none;
+      background: var(--el-text-color-disabled, #a8abb2);
+
+      &:hover,
+      &:active {
+        background: var(--el-color-primary, #002a8f);
+      }
+    }
+  }
+
+  &:not(.el-table--scrollable-x) {
+    > .el-table__inner-wrapper > .el-table__body-wrapper > .el-scrollbar > .el-scrollbar__bar.is-horizontal,
+    > .el-table__body-wrapper > .el-scrollbar > .el-scrollbar__bar.is-horizontal {
+      display: none;
+    }
+  }
+}

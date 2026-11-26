@@ -48,7 +48,7 @@ ag-grid 内部按变量计算分组行高与各行 `top` 定位，强制 height 
 .box::-webkit-scrollbar-thumb { background-color: var(--wk-sb-thumb); }
 ```
 
-交互标准：**默认隐藏 → 悬停容器显示主题色（单档）→ 离开即隐藏**。不做深浅两档。
+这是存量 AG 默认模式。需要常驻横向滑块时使用[固定尺寸滚动条配置](07-runtime-acceptance.md#滚动条样式)，避免对所有表格改写这套行为。
 
 ---
 

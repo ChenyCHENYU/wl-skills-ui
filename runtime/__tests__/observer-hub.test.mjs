@@ -35,8 +35,9 @@ class TestMutationObserver {
     this.connected = false;
   }
 
-  observe() {
+  observe(_element, options) {
     this.connected = true;
+    this.options = options;
   }
 
   trigger(records) {
@@ -114,6 +115,15 @@ afterEach(() => {
 });
 
 describe("共享 Observer Hub", () => {
+  it("保留显隐筛选需要的 attributeOldValue，退订后不影响其他消费者", () => {
+    const stop = subscribeDocumentMutations(document, () => {}, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+    const stopOther = subscribeDocumentMutations(document, () => {}, { childList: true });
+    assert.equal(TestMutationObserver.instances[0].options.attributeOldValue, true);
+    stop();
+    assert.equal(TestMutationObserver.instances[0].options.attributeOldValue, false);
+    assert.equal(TestMutationObserver.instances[0].options.childList, true);
+    stopOther();
+  });
   it("按 Document/Window 复用实例并按 target 分发", () => {
     const mutationCalls = [0, 0];
     const resizeCalls = [0, 0];

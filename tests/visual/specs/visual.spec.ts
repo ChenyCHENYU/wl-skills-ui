@@ -143,7 +143,6 @@ test("上下分屏收缩后由 AG Grid 内部 viewport 滚动", async ({ page })
   await expect(pane).toHaveAttribute("data-wl-ui-split-pane", "");
   const initialHeight = await grid.evaluate((element) => element.getBoundingClientRect().height);
 
-  let resizeEvents = 0;
   await grid.evaluate((element) => {
     element.addEventListener("wl-ui:split-grid-resize", () => {
       document.body.dataset.splitResizeEvents = String(
@@ -155,8 +154,7 @@ test("上下分屏收缩后由 AG Grid 内部 viewport 滚动", async ({ page })
   await expect.poll(() => grid.evaluate((element) => element.getBoundingClientRect().height)).toBeLessThan(
     initialHeight,
   );
-  resizeEvents = await page.evaluate(() => Number(document.body.dataset.splitResizeEvents || 0));
-  expect(resizeEvents).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset.splitResizeEvents || 0))).toBeGreaterThan(0);
   await expect(pane).toHaveCSS("overflow", "hidden");
   await expect(viewport).toHaveCSS("overflow-y", "auto");
   expect(

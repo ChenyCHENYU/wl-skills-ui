@@ -37,6 +37,10 @@ jobs:
       - run: npm run support:check
       - run: npm run support:pack-check
       - run: pnpm verify
+      - run: pnpm exec playwright install --with-deps chromium
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+      - run: pnpm test:visual:contracts
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
       - run: npm pack --dry-run --ignore-scripts
         if: matrix.os == 'ubuntu-latest' && matrix.node == 24
 

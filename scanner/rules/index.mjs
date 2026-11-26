@@ -20,6 +20,7 @@ import { tagRules } from "./tag.mjs";
 import { componentFamilyRules } from "./componentFamily.mjs";
 import { componentStructureRules } from "./componentStructure.mjs";
 import { semanticRules } from "./semantic.mjs";
+import { scrollLifecycleRule } from "./scrollLifecycle.mjs";
 import { loadRules } from "../../standards/rules-loader.mjs";
 import { inferMeta } from "./_shared.mjs";
 import { ruleEnabledForProfile } from "../../standards/profiles-loader.mjs";
@@ -35,6 +36,7 @@ const IMPLEMENTATIONS = [
   ...componentFamilyRules,
   ...componentStructureRules,
   ...semanticRules,
+  scrollLifecycleRule,
 ];
 
 const RULE_METADATA = loadRules().rules;

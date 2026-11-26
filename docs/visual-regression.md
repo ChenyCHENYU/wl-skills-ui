@@ -18,6 +18,7 @@
 - AG Grid 单层/分组表头下的完整空态均以真实数据区居中；上下双空表空间不足时由
   分屏根统一滚动，插图和两行文案不缩小、不隐藏。
 - Element Table 长文本真实溢出、省略号与按需完整提示。
+- 固定尺寸横条只有滑块悬停与拖动变色，表格无溢出时收起，旧 AG 样式保持原行为。页面隐藏竖条后仍可用滚轮和键盘滚动。
 - 表格选中行柔和状态色、BaseToolbar 分裂按钮与定制区域豁免。
 - common-core `jh-input-number` 与普通表单控件同高，保留 `textAlign` 和 controls，且只有
   复合根绘制状态边框。
@@ -26,6 +27,8 @@
   在 Windows Edge 和 Google Chrome 运行，像素截图仍只维护一套 Edge 基准。
 
 ## 使用
+
+PR 和 `main` 的 Linux / Node 24 检查运行 `pnpm test:visual:contracts`，发版时再次执行。滚动、列宽和弹层契约由浏览器断言验收，截图基准仍在其指定环境维护。
 
 ```bash
 # Windows 默认复用已安装的 Edge Chromium；非 Windows 首次安装一次

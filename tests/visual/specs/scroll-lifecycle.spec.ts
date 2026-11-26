@@ -1,0 +1,117 @@
+import { test, expect, type Page } from "@playwright/test";
+
+async function geometry(page: Page) {
+  return page.evaluate(() => {
+    const split = document.querySelector<HTMLElement>('[data-testid="lifecycle-split"]')!;
+    const pane = document.querySelector<HTMLElement>('[data-testid="lifecycle-bottom"]')!;
+    const body = document.querySelector<HTMLElement>(".plan-dialog__body")!;
+    const top = split.querySelector<HTMLElement>(".drager_top")!;
+    return {
+      split: [split.clientHeight, split.scrollHeight],
+      pane: [pane.clientHeight, pane.scrollHeight],
+      body: [body.clientHeight, body.scrollHeight],
+      document: [document.documentElement.clientHeight, document.documentElement.scrollHeight],
+      floor: pane.style.getPropertyValue("--wl-ui-empty-pane-min-height"),
+      top: top.style.height,
+      hiddenManaged: [...split.querySelectorAll<HTMLElement>('.el-tab-pane[aria-hidden="true"] [data-wl-ui-empty-host]')].length,
+    };
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/scroll-lifecycle.html");
+  await page.getByRole("button", { name: "查看详情", exact: true }).click();
+  await expect(page.getByTestId("detail")).toBeVisible();
+});
+
+test("有数据页签与隐藏空表共存，自动刷新 20 帧高度不增长", async ({ page }) => {
+  const before = await geometry(page);
+  await page.evaluate(() => new Promise<void>(resolve => {
+    let frames = 0;
+    const tick = () => ++frames === 20 ? resolve() : requestAnimationFrame(tick);
+    requestAnimationFrame(tick);
+  }));
+  const after = await geometry(page);
+  expect(after).toEqual(before);
+  await test.info().attach("height-before-after-20-frames", { body: JSON.stringify({ before, after }, null, 2), contentType: "application/json" });
+  expect(before.floor).toBe("");
+  expect(before.hiddenManaged).toBe(0);
+  expect(before.document[1]).toBeLessThanOrEqual(before.document[0]);
+});
+
+test("真实页签空态、详情显隐和 KeepAlive 菜单往返恢复几何与草稿", async ({ page }) => {
+  await page.getByRole("textbox", { name: "草稿" }).fill("保留订单草稿");
+  const before = await geometry(page);
+  await page.getByRole("tab", { name: "收款协议", exact: true }).click();
+  await expect(page.locator('.el-tab-pane:not([style*="display: none"]) .ag-grid-table')).toHaveAttribute("data-wl-ui-empty-host", "");
+  await expect.poll(async () => (await geometry(page)).hiddenManaged).toBe(0);
+  const emptyGeometry = await geometry(page);
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await expect.poll(() => page.locator('[data-testid="detail"] [data-wl-ui-empty-host]').count()).toBe(0);
+  await page.getByRole("button", { name: "查看详情", exact: true }).click();
+  await expect.poll(() => geometry(page)).toEqual(emptyGeometry);
+  await page.getByRole("button", { name: "其他菜单", exact: true }).click();
+  await expect(page.getByTestId("other-menu")).toBeVisible();
+  await page.getByRole("button", { name: "销售订单", exact: true }).click();
+  await expect.poll(() => geometry(page)).toEqual(emptyGeometry);
+  await page.getByRole("tab", { name: "收款执行明细", exact: true }).click();
+  await page.getByRole("tab", { name: "子项信息", exact: true }).click();
+  await expect.poll(() => geometry(page)).toEqual(before);
+  async function roundTrip(remaining: number): Promise<void> {
+    if (!remaining) return;
+    await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+    await expect(page.getByTestId("detail")).toBeHidden();
+    await expect.poll(() => page.locator('[data-testid="detail"] [data-wl-ui-empty-host]').count()).toBe(0);
+    await page.getByRole("button", { name: "查看详情", exact: true }).click();
+    await page.getByRole("button", { name: "其他菜单", exact: true }).click();
+    await expect(page.getByTestId("other-menu")).toBeVisible();
+    await page.getByRole("button", { name: "销售订单", exact: true }).click();
+    await expect.poll(() => geometry(page)).toEqual(before);
+    await expect(page.getByRole("textbox", { name: "草稿" })).toHaveValue("保留订单草稿");
+    await roundTrip(remaining - 1);
+  }
+  await roundTrip(3);
+  await test.info().attach("tabs-dialog-keepalive-geometry", { body: JSON.stringify({ initial: before, empty: emptyGeometry, restored: await geometry(page) }, null, 2), contentType: "application/json" });
+});
+
+test("空态恢复数据、真实拖动和窗口缩放后仍可收缩且不重置分屏", async ({ page }) => {
+  await page.getByRole("button", { name: "切换子项数据", exact: true }).click();
+  await expect(page.getByTestId("lifecycle-bottom")).toHaveAttribute("data-wl-ui-empty-pane", "");
+  const handle = await page.getByTestId("lifecycle-handle").boundingBox();
+  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + handle!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y - 90, { steps: 5 });
+  await page.mouse.up();
+  const dragged = await geometry(page);
+  expect(dragged.top).not.toBe("240px");
+  await page.getByRole("button", { name: "其他菜单", exact: true }).click();
+  await page.getByRole("button", { name: "销售订单", exact: true }).click();
+  await expect.poll(async () => (await geometry(page)).top).toBe(dragged.top);
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.getByRole("button", { name: "切换子项数据", exact: true }).click();
+  await expect(page.getByTestId("lifecycle-bottom")).not.toHaveAttribute("data-wl-ui-empty-pane", "");
+  await expect.poll(async () => (await geometry(page)).floor).toBe("");
+  const smaller = await geometry(page);
+  expect(smaller.split[0]).toBeLessThan(dragged.split[0]);
+  expect(smaller.body[1]).toBeLessThanOrEqual(smaller.body[0]);
+  expect(smaller.document[1]).toBeLessThanOrEqual(smaller.document[0]);
+  await test.info().attach("drag-and-resize-geometry", { body: JSON.stringify({ dragged, smaller }, null, 2), contentType: "application/json" });
+});
+
+test("数据 viewport 暂时收缩到零，空态预算也不累计宿主留白", async ({ page }) => {
+  await page.getByRole("button", { name: "切换子项数据", exact: true }).click();
+  await expect(page.getByTestId("lifecycle-bottom")).toHaveAttribute("data-wl-ui-empty-pane", "");
+  await page.locator('.el-tab-pane:not([style*="display: none"]) .ag-body-viewport').evaluate(element => {
+    const viewport = element as HTMLElement;
+    viewport.style.flex = "0 0 0px";
+    viewport.style.height = "0px";
+  });
+  const floor = await page.locator('.el-tab-pane:not([style*="display: none"]) .ag-grid-table').evaluate(element => element.getAttribute("style"));
+  await page.evaluate(() => new Promise<void>(resolve => {
+    let frames = 0;
+    const tick = () => ++frames === 20 ? resolve() : requestAnimationFrame(tick);
+    requestAnimationFrame(tick);
+  }));
+  await expect(page.locator('.el-tab-pane:not([style*="display: none"]) .ag-grid-table')).toHaveAttribute("style", floor!);
+  expect((await geometry(page)).body[1]).toBeLessThanOrEqual((await geometry(page)).body[0]);
+});

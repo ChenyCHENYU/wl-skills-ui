@@ -77,7 +77,7 @@ function isExempt(element: Element): boolean {
   return Boolean(element.closest(EXEMPT_SELECTOR));
 }
 
-function isElementVisible(element: HTMLElement, root: HTMLElement): boolean {
+function isElementVisible(element: HTMLElement, boundary?: HTMLElement): boolean {
   const view = element.ownerDocument.defaultView;
   let current: HTMLElement | null = element;
   while (current) {
@@ -90,9 +90,9 @@ function isElementVisible(element: HTMLElement, root: HTMLElement): boolean {
     }
     if (view) {
       const style = view.getComputedStyle(current);
-      if (style.display === "none" || style.visibility === "hidden") return false;
+      if (style.display === "none" || style.visibility === "hidden" || style.contentVisibility === "hidden") return false;
     }
-    if (current === root) break;
+    if (current === boundary) break;
     current = current.parentElement;
   }
   return true;
@@ -205,7 +205,7 @@ function scanDocument(doc: Document): void {
 }
 
 function collectActiveGrid(root: HTMLElement): ActiveEmptyGrid | null {
-  if (!root.isConnected || isExempt(root)) return null;
+  if (!root.isConnected || isExempt(root) || !isElementVisible(root)) return null;
   const overlay = findActiveOverlay(root);
   const body = resolveGridBody(root);
   if (!overlay || !body) return null;
@@ -214,19 +214,18 @@ function collectActiveGrid(root: HTMLElement): ActiveEmptyGrid | null {
   const bodyRect = body.getBoundingClientRect();
   const host = resolveGridHost(root);
   const hostRect = host.getBoundingClientRect();
+  // 隐藏页签、v-show 弹窗和尚未恢复布局的缓存页面不参与高度预算。
+  if (hostRect.width <= 0 || hostRect.height <= 0) return null;
   const overlayContainerRect = resolveOverlayContainer(
     overlay,
     root,
   ).getBoundingClientRect();
-  const gridChromeHeight = Math.max(0, hostRect.height - bodyRect.height);
 
   return {
     body,
     bodyRect,
     host,
-    hostMinHeight: Math.ceil(
-      gridChromeHeight + AG_GRID_EMPTY_BODY_MIN_HEIGHT,
-    ),
+    hostMinHeight: minimumLayoutHeight(host, new Map([[body, AG_GRID_EMPTY_BODY_MIN_HEIGHT]])),
     hostRect,
     overlay,
     overlayHeight: Math.max(
@@ -269,24 +268,59 @@ function desiredPaneHeight(
   pane: HTMLElement,
   grids: ActiveEmptyGrid[],
 ): number {
-  const paneRect = pane.getBoundingClientRect();
-  const uniqueHosts = [...new Set(grids.map((grid) => grid.host))];
-  const currentHostHeight = uniqueHosts.reduce(
-    (sum, host) => sum + host.getBoundingClientRect().height,
-    0,
-  );
-  const requiredHostHeight = uniqueHosts.reduce((sum, host) => {
-    const target = grids
-      .filter((grid) => grid.host === host)
-      .reduce(
-        (maximum, grid) => Math.max(maximum, grid.hostMinHeight),
-        0,
-      );
-    return sum + target;
-  }, 0);
-  return Math.ceil(
-    Math.max(0, paneRect.height - currentHostHeight) + requiredHostHeight,
-  );
+  const minimums = new Map<HTMLElement, number>();
+  for (const grid of grids) {
+    minimums.set(grid.host, Math.max(minimums.get(grid.host) ?? 0, grid.hostMinHeight));
+  }
+  // 只累计通往可见空表的布局分支和真实兄弟内容。不能把 pane 已被本守护
+  // 撑大的实测高度作为下一次预算，否则会将留白/旧 min-height 反复累加。
+  return minimumLayoutHeight(pane, minimums);
+}
+
+function minimumLayoutHeight(container: HTMLElement, minimums: Map<HTMLElement, number>): number {
+  const branches = new Set<HTMLElement>();
+  for (const target of minimums.keys()) {
+    let parent = target.parentElement;
+    while (parent && container.contains(parent)) {
+      branches.add(parent);
+      if (parent === container) break;
+      parent = parent.parentElement;
+    }
+  }
+  return Math.ceil(contentMinimum(container, minimums, branches));
+}
+
+function pixels(style: CSSStyleDeclaration, ...properties: string[]): number {
+  return properties.reduce((sum, property) => sum + (parseFloat(style.getPropertyValue(property)) || 0), 0);
+}
+
+function contentMinimum(
+  element: HTMLElement,
+  minimums: Map<HTMLElement, number>,
+  branches: Set<HTMLElement>,
+): number {
+  const minimum = minimums.get(element);
+  if (minimum !== undefined) return minimum;
+  if (!branches.has(element)) return element.getBoundingClientRect().height;
+  const view = element.ownerDocument.defaultView!;
+  const style = view.getComputedStyle(element);
+  const heights: number[] = [];
+  let positionedMinimum = 0;
+  for (const child of Array.from(element.children)) {
+    if (!(child instanceof view.HTMLElement) || !isElementVisible(child, element)) continue;
+    const childStyle = view.getComputedStyle(child);
+    if (childStyle.position === "fixed") continue;
+    if (childStyle.position === "absolute" && !branches.has(child) && !minimums.has(child)) continue;
+    const height = contentMinimum(child, minimums, branches) + pixels(childStyle, "margin-top", "margin-bottom");
+    // AG 的数据区可能通过 top/bottom 绝对定位。只计算通向数据区的分支，
+    // 用其 inset + 内容需求参与最大值；overlay 等浮层不参与正常流预算。
+    if (childStyle.position === "absolute") positionedMinimum = Math.max(positionedMinimum, height + pixels(childStyle, "top", "bottom"));
+    else heights.push(height);
+  }
+  const horizontal = style.display.includes("flex") && style.flexDirection.startsWith("row");
+  const content = horizontal ? Math.max(0, ...heights) : heights.reduce((sum, height) => sum + height, 0);
+  const gaps = horizontal ? 0 : Math.max(0, heights.length - 1) * pixels(style, "row-gap");
+  return Math.max(content + gaps, positionedMinimum) + pixels(style, "padding-top", "padding-bottom", "border-top-width", "border-bottom-width");
 }
 
 function setOwnedAttribute(
@@ -537,7 +571,13 @@ function scheduleRefresh(): void {
 }
 
 function handleMutations(records: MutationRecord[]): void {
+  let changed = false;
   for (const record of records) {
+    if (record.type === "attributes" && record.attributeName === "style") {
+      const element = record.target as HTMLElement;
+      if (visibilityStyle(record.oldValue) === visibilityStyle(element.getAttribute("style"))) continue;
+    }
+    changed = true;
     // 属性记录（class/aria-hidden/hidden）只可能影响已注册 grid 的可见
     // 性与布局，由下方 scheduleRefresh 重新计量即可；新挂 grid 只能来自
     // childList。跳过 scanElement 的 DOM 查询，把 AG Grid 每帧改写
@@ -548,7 +588,11 @@ function handleMutations(records: MutationRecord[]): void {
       if (node.nodeType === 1) scanElement(node as Element);
     }
   }
-  scheduleRefresh();
+  if (changed) scheduleRefresh();
+}
+
+function visibilityStyle(value: string | null): string {
+  return (value?.match(/(?:^|;)\s*(?:display|visibility|content-visibility)\s*:[^;]*/gi) ?? []).join("");
 }
 
 /** 立即重新测量所有已发现的 AG Grid；通常无需业务项目主动调用。 */
@@ -569,7 +613,8 @@ export function installAgGridEmptyStateGuard(): void {
     document,
     handleMutations,
     {
-      attributeFilter: ["aria-hidden", "class", "hidden"],
+      attributeFilter: ["aria-hidden", "class", "hidden", "style"],
+      attributeOldValue: true,
       attributes: true,
       childList: true,
       subtree: true,

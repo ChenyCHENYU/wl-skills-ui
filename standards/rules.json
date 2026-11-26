@@ -542,6 +542,22 @@
       "skills": ["vendors/jh-components"]
     },
     {
+      "id": "R046",
+      "category": "runtime-layout",
+      "vendor": "ag-grid",
+      "layer": "L4",
+      "severity": "review",
+      "title": "分屏页签表格必须验证隐藏与返回后的高度稳定性",
+      "rationale": "隐藏页签空表和缓存页面恢复可能污染共享分区高度；源码组合只能定位待验范围，不能代替真实浏览器几何证据。",
+      "appliesTo": ["jh-drag-row > el-tabs > el-tab-pane > BaseTable(render-type=agGrid)", "jh-drag-row > el-tabs > el-tab-pane > ag-grid-vue"],
+      "profiles": ["legacy-jh-ag", "native-jh-ag"],
+      "autoFixable": false,
+      "manualReason": "先核对实际运行包、可见祖先与滚动所有者，再按同一操作链验证高度收敛；不改业务目录、缓存策略、分屏比例或数据。",
+      "scanner": "scanner/rules/scrollLifecycle.mjs",
+      "references": ["standards/ui/08-scroll-height-lifecycle.md"],
+      "skills": ["vendors/jh-components", "runtime/style-align"]
+    },
+    {
       "id": "R045",
       "category": "vendor-base",
       "severity": "error",

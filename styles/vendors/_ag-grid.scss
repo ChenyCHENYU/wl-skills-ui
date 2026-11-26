@@ -1,4 +1,5 @@
 @use "../scope" as skin;
+@use "../scrollbar";
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // AG Grid 全局样式 — wl-ui-safe 统一设计规范
@@ -446,6 +447,12 @@ html
   box-sizing: border-box !important;
 }
 
+// 空态地板包含真实 grid 边框；百分比高度的根节点也必须按 border-box
+// 计算，否则 content-box 会把两侧边框再次撑到宿主之外。
+html body .ag-grid-table[data-wl-ui-empty-host] > .ag-root-wrapper {
+  box-sizing: border-box !important;
+}
+
 // 上下分屏原本必须保持 min-height:0 + overflow:hidden，确保有数据时由 AG Grid
 // 内部 viewport 滚动。仅空状态例外：各 pane 保留进入空态前的高度，空间不足时
 // 最近的分屏根承担一个纵向滚动条，避免完整空态被裁切或压住表头。
@@ -538,6 +545,11 @@ html body .el-dialog__body[data-wl-ui-empty-scroll="dialog"] {
 .ag-body-horizontal-scroll-viewport:hover::-webkit-scrollbar-track {
   background: rgba(var(--el-color-primary-rgb), 0.08);
   border-radius: 4px;
+}
+
+// Keep this selector separate so Chromium repaints the native thumb on hover.
+html [data-wl-ui-scrollbar="table"] .ag-body-horizontal-scroll-viewport {
+  @include scrollbar.horizontal-thumb;
 }
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

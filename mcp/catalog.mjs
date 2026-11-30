@@ -36,7 +36,7 @@ export const MCP_TOOLS = [
     name: "wl_ui_check",
     ...RECEIPT_ONLY,
     description:
-      "检查当前项目是否已正确接入 @agile-team/wl-skills-ui 的 tokens/styles/runtime。",
+      "检查项目的 tokens、styles 和 runtime 静态接入配置。",
     inputSchema: {
       type: "object",
       properties: {
@@ -118,7 +118,7 @@ export const MCP_TOOLS = [
     name: "wl_ui_fix_dry_run",
     ...RECEIPT_ONLY,
     sideEffects: "写本包执行回执；仅预演，不修改源文件或创建修复快照",
-    description: "预览 wl-skills-ui 自动修复会修改哪些文件，不实际写入。",
+    description: "预览 UI 自动修复并区分可修复、待人工处理、无发现和未执行检查。",
     inputSchema: {
       type: "object",
       properties: {
@@ -132,8 +132,8 @@ export const MCP_TOOLS = [
           enum: PROFILE_ENUM,
           description: `显式 UI Profile；${PROFILE_ENUM_DESC}`,
         },
-        only: { type: "string", description: "仅预览指定可修复规则" },
-        skip: { type: "string", description: "跳过指定可修复规则" },
+        only: { type: "string", description: "仅检查指定规则并预演其中可自动修复的变更" },
+        skip: { type: "string", description: "跳过指定规则" },
       },
       required: [],
     },

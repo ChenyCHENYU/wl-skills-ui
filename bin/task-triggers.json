@@ -14,7 +14,14 @@
       "showColon",
       "表单冒号",
       "BaseForm",
-      "BaseQuery"
+      "BaseQuery",
+      "日期选择器",
+      "日期控件",
+      "日期弹层",
+      "时间选择器",
+      "单日历",
+      "双日历",
+      "el-date-picker"
     ]
   },
   "element/el-dialog": {
@@ -67,6 +74,10 @@
       "高度污染",
       "超级长屏",
       "滚动条变短"
+    ],
+    "intentPatterns": [
+      "(?:首进|首次打开|首开|首次进入|切换菜单|页面切换)[^。；;\\n]{0,36}(?:白屏|卡死|Chrome Out of Memory|浏览器[^，。；;\\n]{0,12}OOM)",
+      "(?:原生表格|el-table|浏览器)[^。；;\\n]{0,30}(?:ResizeObserver[^，。；;\\n]{0,12}(?:循环|反馈)|高度链|页面OOM)"
     ]
   },
   "runtime/migration": {

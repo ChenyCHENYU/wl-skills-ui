@@ -149,11 +149,11 @@ function observedRules(parsed) {
   const ids = [];
   for (const rule of getRules()) {
     if (typeof rule.check === "function") {
-      ids.push(...rule.check(parsed.template.text, "contract.vue", parsed.template.lineOffset).map((issue) => issue.rule));
+      ids.push(...rule.check(parsed.template.text, "contract.vue", parsed.template.lineOffset, { parsed }).map((issue) => issue.rule));
     }
     for (const style of parsed.styles) {
       if (typeof rule.checkStyle === "function") {
-        ids.push(...rule.checkStyle(style.text, "contract.vue", style.lineOffset).map((issue) => issue.rule));
+        ids.push(...rule.checkStyle(style.text, "contract.vue", style.lineOffset, style).map((issue) => issue.rule));
       }
     }
     for (const script of parsed.scripts) {

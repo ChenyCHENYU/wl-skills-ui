@@ -392,12 +392,12 @@ describe("profile 兼容承诺（1.13）", () => {
     const check = runCli(["check", "--project", root], root);
     assert.equal(check.status, 0, check.stderr);
     assert.match(check.stdout, /I002 — 全局样式入口 .* 已引入/);
-    assert.match(check.stdout, /I003 — runtime 已可用/);
+    assert.match(check.stdout, /I003 — runtime 已引入 .*runtime\/auto（src\/main.ts 静态引用）/);
     assert.doesNotMatch(check.stdout, /未引入 @agile-team\/wl-skills-ui\/styles\/presets/);
     assert.equal(existsSync(join(root, ".wl-ui-profile.json")), false);
   });
 
-  it("显式声明 native-jh-ag 后严格校验仍全绿（styles 全量写法与 runtime/auto 别名）", () => {
+  it("显式声明 native-jh-ag 后认可 styles 全量写法与 runtime/auto 别名", () => {
     const root = hybridProject();
     writeFileSync(
       join(root, ".wl-ui-profile.json"),
@@ -408,9 +408,10 @@ describe("profile 兼容承诺（1.13）", () => {
     assert.equal(check.status, 0, check.stderr);
     assert.match(check.stdout, /I002 — 全局样式入口 .* 已引入/);
     assert.match(check.stdout, /I003 — runtime 已引入/);
-    for (const line of check.stdout.split("\n")) {
-      if (line.includes("I00")) assert.match(line, /✅/);
-    }
+    assert.match(check.stdout, /✅ I002/);
+    assert.match(check.stdout, /✅ I003/);
+    assert.match(check.stdout, /◷ I004.*尚未确认本地安装/);
+    assert.match(check.stdout, /ℹ️ I005/);
   });
 
   it("init 自动识别只建议、不落盘 profile 配置；显式 --profile 才写入", () => {

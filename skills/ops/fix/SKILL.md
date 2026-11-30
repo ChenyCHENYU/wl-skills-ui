@@ -38,6 +38,10 @@ npx wl-ui fix --target src --profile native-element --only R001,R006,R043 --plan
 npx wl-ui fix --target src/views/check
 ```
 
+CLI 和 MCP 预演的 `preview.status` 区分 `fixable`（可自动修复）、`manual-review`
+（需人工处理）、`clean`（已检查且无发现）与 `unscanned`（规则未执行）。
+仅 `fixable` 提供可应用的变更。应用后用实际复检确认结果。
+
 ## 修复后验证
 
 ```bash

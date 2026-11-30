@@ -13,6 +13,7 @@
  *   附录：豁免配置 & 快照说明
  */
 import { listRules } from "../standards/rules-loader.mjs";
+import { integrationCheckDisplay, integrationCheckStatus } from "./integration.mjs";
 
 const SEVERITY_LABEL = {
   error: "🔴 高危",
@@ -113,19 +114,15 @@ function moduleOf(filePath) {
 function buildIntegrationSection(integration) {
   if (!integration || integration.length === 0) return [];
   const lines = ["## 一、接入完整性仪表盘", ""];
-  const okCount = integration.filter((c) => c.ok).length;
-  lines.push(`**通过：${okCount} / ${integration.length}**`);
+  const okCount = integration.filter((check) => integrationCheckStatus(check) === "passed").length;
+  const pending = integration.filter((check) => integrationCheckStatus(check) === "unverified").length;
+  lines.push(`**通过：${okCount} / ${integration.length}**${pending ? ` · 待验证：${pending}` : ""}`);
   lines.push("");
   lines.push("| 编号 | 检查项 | 结果 | 说明 |");
   lines.push("|------|--------|------|------|");
   for (const c of integration) {
-    const icon = c.ok
-      ? "✅ 通过"
-      : c.severity === "error"
-        ? "❌ 未通过"
-        : "⚠️ 警告";
-    const note = c.ok ? "—" : c.suggestion || "";
-    lines.push(`| ${c.id} | ${c.description} | ${icon} | ${note} |`);
+    const [icon, status] = integrationCheckDisplay(c);
+    lines.push(`| ${c.id} | ${c.description} | ${icon} ${status} | ${c.suggestion || "—"} |`);
   }
   lines.push("");
   return lines;
@@ -153,6 +150,8 @@ function buildOverviewSection(issues, fileCount, extras) {
     lines.push(
       `| 增量范围 | **${extras.changed.fallback ? "full fallback" : `${extras.changed.files} changed files`}** |`,
     );
+    const impact = extras.changed.layoutImpact;
+    if (impact) lines.push(`| R046 样式影响 | 已定位 ${impact.pageCount} 个引用页面，${impact.unresolvedCount} 个样式的范围待确认 |`);
   }
   lines.push(
     `| 实际检查文件数 | **${scannedFiles}**（豁免 ${extras.exemptFileCount || 0}） |`,
@@ -172,7 +171,7 @@ function buildOverviewSection(issues, fileCount, extras) {
       .map(([parser, count]) => `${parser} ${count}`)
       .join(" / ");
     lines.push(
-      `| SFC 解析 | **${extras.parsing.requested}**（${used || "无文件"}） |`,
+      `| 源码检查 | **${extras.parsing.requested}**（${used || "无文件"}） |`,
     );
   }
   lines.push("");
@@ -394,6 +393,24 @@ function buildFooter() {
 
 /* ── 主入口 ──────────────────────────────────────────────────────────── */
 
+export function compactIssueDetails(issues, display = (text) => text || "") {
+  const ruleCatalog = {};
+  const issuesByFile = {};
+  for (const item of issues) {
+    const { severity, category = "" } = item;
+    const suggestion = display(item.suggestion);
+    const defaults = ruleCatalog[item.rule] ||= [severity, suggestion, category];
+    const row = [item.line, item.rule, display(item.description)];
+    const override = {};
+    if (severity !== defaults[0]) override.severity = severity;
+    if (suggestion !== defaults[1]) override.suggestion = suggestion;
+    if (category !== defaults[2]) override.category = category;
+    if (Object.keys(override).length) row.push(override);
+    (issuesByFile[item.file] ||= []).push(row);
+  }
+  return { ruleCatalog, issuesByFile };
+}
+
 export function generateReport(
   issues,
   fileCount,
@@ -436,20 +453,7 @@ export function generateReport(
       : 0;
     const pageIssues = issues.slice(cursor, cursor + limit);
     const nextCursor = cursor + pageIssues.length;
-    const ruleCatalog = {};
-    const issuesByFile = {};
-    for (const item of pageIssues) {
-      ruleCatalog[item.rule] ||= [
-        item.severity,
-        item.suggestion || "",
-        item.category || "",
-      ];
-      (issuesByFile[item.file] ||= []).push([
-        item.line,
-        item.rule,
-        item.description,
-      ]);
-    }
+    const details = compactIssueDetails(pageIssues);
     const coverage = extras.coverage || {};
     const recommendations = extras.recommendations || {};
     return JSON.stringify({
@@ -471,8 +475,7 @@ export function generateReport(
         returned: pageIssues.length,
         nextCursor: nextCursor < issues.length ? String(nextCursor) : null,
       },
-      ruleCatalog,
-      issuesByFile,
+      ...details,
       skills: coverage.recommendedSkills || [],
       next: recommendations.nextActions || [],
       changed: extras.changed || null,
@@ -540,6 +543,7 @@ export function generateReport(
         recommendedSkills: extras.coverage?.recommendedSkills || [],
         recommendations: extras.recommendations || null,
         parsing: extras.parsing || null,
+        changed: extras.changed || null,
         issues,
       },
       null,

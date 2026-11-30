@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, exist
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const repo = resolve(import.meta.dirname, "../..");
 const cli = join(repo, "bin/wl-ui.js");
@@ -81,6 +82,45 @@ test("旧清单迁移仅退休未修改贡献，保留用户规则与外来 Mark
   run(root, ["clean"]);
   assert.equal(readFileSync(join(root, keep), "utf8"), customized);
   assert.equal(readFileSync(join(root, "AGENTS.md"), "utf8"), outside);
+});
+
+test("Devin expanded 复用原生入口，升级只移除安装清单中未修改的旧 Windsurf 规则", () => {
+  const root = fixture();
+  run(root, ["init", "--editor", "windsurf,cursor", "--integration", "expanded", "--skills-only"]);
+  const gateway = ".agents/skills/wl-skills-ui/SKILL.md";
+  const cursor = ".cursor/rules/element-el-form.mdc";
+  const legacyDir = ".windsurf/rules";
+  assert.deepEqual(manifest(root).hosts, ["devin", "cursor"]);
+  assert.ok(existsSync(join(root, gateway)));
+  assert.ok(existsSync(join(root, cursor)));
+  assert.equal(existsSync(join(root, legacyDir)), false);
+
+  mkdirSync(join(root, legacyDir), { recursive: true });
+  const old = manifest(root);
+  const generated = "# 旧版生成的技能副本\n";
+  const expectedHash = createHash("sha256").update(generated).digest("hex");
+  const unchanged = `${legacyDir}/element-el-form.md`;
+  const modified = `${legacyDir}/element-el-table.md`;
+  const foreign = `${legacyDir}/team-rule.md`;
+  old.files[unchanged] = expectedHash;
+  old.files[modified] = expectedHash;
+  writeFileSync(join(root, manifestPath), JSON.stringify(old));
+  writeFileSync(join(root, unchanged), generated);
+  writeFileSync(join(root, modified), generated + "团队补充\n");
+  writeFileSync(join(root, foreign), "团队原生规则\n");
+
+  const before = tree(root);
+  const dryRun = run(root, ["update", "--skills-only", "--dry-run"]);
+  assert.match(dryRun.stdout, /删除 \.windsurf\/rules\/element-el-form\.md/);
+  assert.deepEqual(tree(root), before);
+  run(root, ["update", "--skills-only"]);
+  assert.equal(existsSync(join(root, unchanged)), false);
+  assert.equal(readFileSync(join(root, modified), "utf8"), generated + "团队补充\n");
+  assert.equal(readFileSync(join(root, foreign), "utf8"), "团队原生规则\n");
+  assert.deepEqual(readdirSync(join(root, legacyDir)).sort(), ["element-el-table.md", "team-rule.md"]);
+  assert.equal(manifest(root).files[modified], expectedHash);
+  assert.ok(existsSync(join(root, gateway)));
+  assert.ok(existsSync(join(root, cursor)));
 });
 
 test("同版本更新仍按配置迁移，dry-run 不改任何字节", () => {

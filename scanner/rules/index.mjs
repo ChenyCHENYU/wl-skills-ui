@@ -106,7 +106,7 @@ export function normalizeIssue(issue) {
     category: metadata.category,
     severity: issue.manualReview === true ? "review" : metadata.severity,
     layer: metadata.layer ?? inferred.layer,
-    vendor: metadata.vendor ?? inferred.vendor,
+    vendor: metadata.vendor ?? issue.vendor ?? inferred.vendor,
   };
 }
 

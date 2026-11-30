@@ -25,12 +25,28 @@ function fixture(callback) {
 }
 
 function request(root, input) {
-  const file = path.join(root, "request.json");
+  const file = path.join(os.tmpdir(), `wl-ui-request-${process.pid}-${Math.random()}.json`);
   fs.writeFileSync(file, JSON.stringify({ projectRoot: root, ...input }));
   const called = spawnSync(process.execPath, [cli, "protocol", "request", "--input-file", file, "--json"], { cwd: root, encoding: "utf8", timeout: 30000 });
+  fs.unlinkSync(file);
   assert.equal(called.signal, null, called.stderr);
   return { ...JSON.parse(called.stdout), cliExitCode: called.status };
 }
+
+test("整工程扫描只要求原计划适用的源码，真实漏查 Vue 与改动仍可见", () => fixture(root => {
+  fs.writeFileSync(path.join(root, "README.md"), "项目说明\n");
+  const planned = request(root, { operation: "task", task: "检查当前 Vue 代码", runId: "whole-project", targets: ["."] });
+  assert.equal(planned.result.integration.ready, true);
+  const called = request(root, { operation: "execute", runId: "whole-project", executorId: "scan", parameters: { targets: ["."] } });
+  assert.equal(called.ok, true, JSON.stringify(called));
+  assert.equal(called.result.integration.stale, false);
+  assert.deepEqual(called.result.scopeGaps, []);
+  assert.deepEqual(called.result.tools.at(-1).checkedFiles.map(file => file.path), [selected]);
+  const missed = "src/views/Missed.vue"; fs.writeFileSync(path.join(root, missed), "<template><div>未验证</div></template>\n");
+  const changed = request(root, { operation: "status", runId: "whole-project" });
+  assert.equal(changed.result.integration.stale, true);
+  assert.ok(changed.result.scopeGaps.some(gap => gap.path === missed));
+}));
 
 function plan(root, runId, task = "检查当前 Vue 代码") {
   const planned = request(root, { operation: "task", task, runId, targets: [selected] });

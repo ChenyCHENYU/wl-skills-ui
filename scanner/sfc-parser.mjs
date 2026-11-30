@@ -19,6 +19,7 @@ function parseAttributes(openingTag) {
   const lang = openingTag.match(/\blang\s*=\s*["']([^"']+)["']/i)?.[1] || null;
   return {
     lang,
+    src: openingTag.match(/\ssrc\s*=\s*["']([^"']+)["']/i)?.[1] || null,
     scoped: /\sscoped(?:\s|=|>|\/)/i.test(openingTag),
     setup: /\ssetup(?:\s|=|>|\/)/i.test(openingTag),
   };
@@ -117,6 +118,7 @@ function fromCompilerBlock(source, block) {
     offset: Math.max(0, offset),
     lineOffset: lineOffsetAt(source, Math.max(0, offset)),
     lang: block.lang || null,
+    src: block.src || null,
     scoped: Boolean(block.scoped),
     setup: Boolean(block.setup),
   };

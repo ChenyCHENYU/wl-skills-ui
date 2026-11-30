@@ -4,11 +4,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { scanProject, expandRuleRange } from "../scanner/engine.mjs";
-import { generateReport } from "../scanner/report.mjs";
+import { compactIssueDetails, generateReport } from "../scanner/report.mjs";
 import { checkIntegration } from "../scanner/integration.mjs";
-import { runFix } from "../scanner/fix.mjs";
+import { describeFixPreview, runFix } from "../scanner/fix.mjs";
 import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
-import { core, runTaskAction, beginUiCheck, finishUiCheck, scanFacts, integrationFacts } from "../bin/task-integration.mjs";
+import { core, runTaskAction, beginUiCheck, finishUiCheck, fixPreviewFacts, scanFacts, integrationFacts } from "../bin/task-integration.mjs";
 
 import { MCP_TOOLS as TOOLS, publicMcpTools } from "./catalog.mjs";
 
@@ -185,14 +185,15 @@ function runScanner(command, args = {}) {
       profile: args.profile,
       mode: args.mode,
     });
-    const checks = checkIntegration(root, resolution.profile);
+    const checks = checkIntegration(root, resolution);
     const evidence = scannerEvidence(integrationFacts(checks));
     return {
       code: 0,
       text: JSON.stringify({
         schema: "wl-ui-check.v1",
         project: root,
-        profile: { id: resolution.profile.id, source: resolution.source },
+        runtimeLoadVerified: false,
+        profile: { id: resolution.profile.id, source: resolution.source, explicit: resolution.explicit },
         checks,
         ...evidence,
       }),
@@ -204,16 +205,19 @@ function runScanner(command, args = {}) {
       profile: args.profile,
       mode: args.mode,
     });
+    const target = projectPath(root, args.target || "src", "target");
+    const scan = scanProject({ projectRoot: root, target, profile: resolution.profile.id, only: args.only, skip: args.skip });
     const result = runFix({
-      target: projectPath(root, args.target || "src", "target"),
+      target,
       projectRoot: root,
       dryRun: true,
       profile: resolution.profile.id,
       only: args.only ? expandRuleRange(args.only) : undefined,
       skip: args.skip ? expandRuleRange(args.skip) : undefined,
     });
-    const evidence = scannerEvidence({ exitCode: 0, validationStatus: "unverified", checks: [{ id: "fix-plan", status: "passed", reason: "Actual dry-run plan; no code applied or verified" }], summary: { dryRun: true } });
-    return { code: 0, text: JSON.stringify({ ...result, ...evidence }) };
+    const preview = describeFixPreview(result, scan);
+    const evidence = scannerEvidence(fixPreviewFacts(preview, scan));
+    return { code: 0, text: JSON.stringify({ ...result, ...evidence, preview }) };
   }
   const result = scanProject({
     projectRoot: root,
@@ -263,24 +267,19 @@ function renderScanSnapshot(snapshot, args, output) {
     let parsed = { ...summary };
     let detailsTruncated = false;
     if (output === "compact-v2") {
-      const ruleCatalog = {};
-      const issuesByFile = {};
       const shorten = (text) => {
         const chars = Array.from(String(text || ""));
         if (chars.length <= 300) return text || "";
         detailsTruncated = true;
         return `${chars.slice(0, 300).join("")}…[truncated]`;
       };
-      for (const issue of issues.slice(snapshot.offset, snapshot.offset + returned)) {
-        ruleCatalog[issue.rule] ||= [issue.severity, shorten(issue.suggestion), issue.category || ""];
-        (issuesByFile[issue.file] ||= []).push([issue.line, issue.rule, shorten(issue.description)]);
-      }
+      const details = compactIssueDetails(issues.slice(snapshot.offset, snapshot.offset + returned), shorten);
       const nextOffset = snapshot.offset + returned;
       if (returned === 0 && nextOffset < issues.length) detailsTruncated = true;
       parsed = { ...parsed, schema: "wl-ui-scan.compact.v2",
         summary: { files: summary.summary.files, total: summary.summary.total, ...summary.summary.bySeverity },
         page: { cursor: snapshot.offset, limit, returned, nextCursor: returned > 0 && nextOffset < issues.length ? String(nextOffset) : null },
-        ruleCatalog, issuesByFile, next: summary.next.actions };
+        ...details, next: summary.next.actions };
     }
     const next = output === "summary" ? snapshot.offset : snapshot.offset + returned;
     parsed.displayOnly = true;
@@ -357,9 +356,10 @@ function issuesFromScan(parsed) {
   return Object.entries(parsed.issuesByFile || {}).flatMap(([file, items]) =>
     items.map((item) => {
       if (compactV2) {
-        const [line, rule, description] = item;
+        const [line, rule, description, override] = item;
         const [severity, suggestion, category] = parsed.ruleCatalog?.[rule] || [];
-        return { file, line, rule, severity, description, suggestion, category };
+        return { file, line, rule, description, severity: override?.severity ?? severity,
+          suggestion: override?.suggestion ?? suggestion, category: override?.category ?? category };
       }
       const [line, rule, severity, description, suggestion] = item;
       return { file, line, rule, severity, description, suggestion };

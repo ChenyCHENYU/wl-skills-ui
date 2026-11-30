@@ -55,7 +55,7 @@
 - 推荐版本字段统一在 `skills/_meta/_compat/vendors.json` 的 `vendors[id=jh].compat`（结构化 schema：`peers / gatingPeer / conflictsWith / domAssumptions`）。
 - 共享加载器 `skills/_meta/_compat/loader.mjs` 暴露 `listCompatVendors / evaluateVendor / buildOverridesSnippet`，scanner、MCP、Vite 插件、CLI 单源共用。
 - 本文档由 `scripts/check-docs.mjs` 校验：版本号必须与 `vendors.json` 一致，避免漂移。
-- scanner `I005:<vendor>` 接入完整性检查会按本表校验消费方项目是否使用推荐组合。
+- scanner `I005:<vendor>` 对照本表分别检查消费方声明与可读取的本地 package.json 版本。声明匹配而本地无法解析时为待验证，实际版本偏离时为未通过。
 - MCP 工具 `wl_ui_detect_skin` 直接读取消费方 `package.json` 给 AI 返回结构化结果。
 - Vite 插件 `@agile-team/wl-skills-ui/vite` 在启动期自动校验，无需手动调用。
 - `npx wl-ui doctor --print-overrides` 在检测到偏离时输出可直接复制的 pnpm/npm/yarn `overrides` 片段。

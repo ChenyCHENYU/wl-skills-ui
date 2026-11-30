@@ -411,7 +411,7 @@ function normalizeInstallDir(installPath) {
 }
 
 function expandedEditors(hosts) {
-  const aliases = { codex: "agents-generic", zcode: "agents-generic", kilo: "agents-generic", roo: "agents-generic", claude: "claude-code", copilot: "github-copilot", devin: "windsurf" };
+  const aliases = { codex: "agents-generic", zcode: "agents-generic", kilo: "agents-generic", roo: "agents-generic", claude: "claude-code", copilot: "github-copilot" };
   return [...new Set(hosts.map((host) => aliases[host] || host))].filter((editor) => EDITOR_TARGETS[editor]);
 }
 

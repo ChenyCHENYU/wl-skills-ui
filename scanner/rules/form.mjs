@@ -1,16 +1,43 @@
 /** scanner/rules/form.mjs — 表单控件规则：R006 R007 R008 R042 R044 */
 import { lineOf, issue, findTags } from "./_shared.mjs";
+import { literalStyleRules, selectorParts } from "./_style-blocks.mjs";
 
-function isPickerPanelScoped(selector) {
-  const pickerBranches = selector
-    .split(",")
-    .filter((branch) => /\.el-date-picker(?![-\w])/.test(branch));
-  return (
-    pickerBranches.length > 0 &&
-    pickerBranches.every((branch) =>
-      /\.el-picker__popper|\.wl-ui-picker-geometry-off/.test(branch),
-    )
-  );
+const PICKER_PANEL = /\.(?:el-date-picker|el-date-range-picker|el-month-range-picker)(?![-\w])/;
+const POPPER = /\.el-picker__popper(?![-\w])/;
+const EDITOR = /\.el-date-editor(?![-\w])/;
+const CSS_FUNCTION = /:([\w-]+)\(([^()]*)\)/g;
+
+function targetsPicker(branch, inheritsPicker = false) {
+  const target = selectorParts(branch, /[\s>+~]/).at(-1);
+  if (!target) return false;
+  const direct = target.replace(/\[[^\]]*\]/g, "").replace(CSS_FUNCTION, "");
+  if (EDITOR.test(direct)) return false;
+  return PICKER_PANEL.test(direct) || inheritsPicker && direct.startsWith("&") ||
+    [...target.matchAll(CSS_FUNCTION)].some(([, name, alternatives]) =>
+      ["is", "where", "global", "deep"].includes(name) &&
+      selectorParts(alternatives).some((alternative) => targetsPicker(alternative)),
+    );
+}
+
+function barePopper(branch) {
+  const direct = branch.replace(/\[[^\]]*\]/g, "");
+  return POPPER.test(direct.replace(CSS_FUNCTION, "")) ||
+    [...direct.matchAll(CSS_FUNCTION)].some(([, name, alternatives]) =>
+      ["is", "where", "global", "deep"].includes(name) &&
+      selectorParts(alternatives).every((alternative) => POPPER.test(alternative)),
+    );
+}
+
+function pickerGeometry({ property, value }) {
+  const horizontal = /^(?:width|inline-size)$/.test(property);
+  const vertical = /^(?:height|block-size)$/.test(property);
+  if (horizontal && /^100(?:%|[dsl]?vw)$/.test(value) ||
+      vertical && /^100(?:%|[dsl]?vh)$/.test(value) ||
+      property === "position" && value === "fixed" ||
+      property === "inset" && /^0(?:px|r?em|%|[dsl]?v[hw])?$/.test(value)) return "error";
+  if ((horizontal || vertical || /^min-(?:width|inline-size|height|block-size)$/.test(property)) &&
+      /^(?:[1-9]\d*(?:\.\d+)?(?:px|r?em|%|[dsl]?v[hw])|calc\([^)]*\))$/.test(value)) return "review";
+  return null;
 }
 
 export const formRules = [
@@ -79,43 +106,39 @@ export const formRules = [
     },
   },
 
-  // R042: .el-date-picker 同时是弹层类，裸几何样式会把 Teleport 面板放大甚至全屏。
+  // R042: 布局几何命中的是弹层面板，不应从表单输入宽度直接继承。
   {
     id: "R042",
     category: "form",
     severity: "error",
     name: "裸 .el-date-picker 几何样式污染 Teleport 弹层",
-    checkStyle(style, file, lineOffset) {
+    checkStyle(style, file, lineOffset, context) {
       const issues = [];
-      const rulePattern = /([^{}]*\.el-date-picker(?![-\w])[^{}]*)\{([^{}]*)\}/g;
-      let match;
-      while ((match = rulePattern.exec(style)) !== null) {
-        const selector = match[1].trim();
-        const declarations = match[2];
-        if (isPickerPanelScoped(selector)) continue;
-        const hasDangerousGeometry =
-          /(?:^|;)\s*(?:width|inline-size)\s*:\s*100(?:%|[dsl]?vw)/m.test(
-            declarations,
-          ) ||
-          /(?:^|;)\s*(?:height|block-size)\s*:\s*100(?:%|[dsl]?vh)/m.test(
-            declarations,
-          ) ||
-          /(?:^|;)\s*position\s*:\s*fixed/m.test(declarations) ||
-          /(?:^|;)\s*inset\s*:\s*0(?:px|r?em|%|vh|vw)?(?:\s*!important)?\s*(?:;|$)/m.test(
-            declarations,
-          );
-        if (!hasDangerousGeometry) continue;
-        issues.push(
-          issue(
-            file,
-            lineOf(style, match.index, lineOffset),
-            "R042",
-            "form",
-            "error",
-            "裸 .el-date-picker 同时命中输入组件弹层，可能导致日期面板全屏",
-            "表单输入宽度请改用 .el-date-editor 或组件 style=\"width:100%\"；弹层定制必须从 .el-picker__popper 开始限定",
+      if (!PICKER_PANEL.test(style)) return issues;
+      for (const { selectors, declarations } of literalStyleRules(style)) {
+        const groups = selectors.map((selector) => selectorParts(selector));
+        const ownBranches = groups.at(-1);
+        const ancestors = groups.slice(0, -1);
+        const parentTargetsPicker = ancestors.at(-1)?.every((branch) => targetsPicker(branch)) || false;
+        const pickerBranches = ownBranches.filter((branch) => targetsPicker(branch, parentTargetsPicker));
+        if (!pickerBranches.length) continue;
+        if (context?.scoped && !selectors.some((selector) => /:(?:global|deep)\(/.test(selector))) continue;
+        const declarationsByRisk = declarations.map((entry) => ({ ...entry, risk: pickerGeometry(entry) }));
+        const geometry = declarationsByRisk.find((entry) => entry.risk === "error") ||
+          declarationsByRisk.find((entry) => entry.risk === "review");
+        if (!geometry) continue;
+        const scoped = ancestors.some((branches) => branches.every(barePopper)) || pickerBranches.every(barePopper);
+        if (scoped && geometry.risk === "review") continue;
+        const severity = scoped ? "review" : geometry.risk;
+        issues.push({
+          ...issue(
+            file, lineOf(style, geometry.index, lineOffset), "R042", "form", severity,
+            `日期弹层面板的 ${geometry.property}: ${geometry.value} 可能撑大单日历或范围面板`,
+            "输入尺寸应写在 .el-date-editor 或组件根；弹层确需定制时，限定当前 popper 并在门户验收单/双日历、窄屏和选择回填",
           ),
-        );
+          manualReview: severity === "review",
+          fixable: false,
+        });
       }
       return issues;
     },

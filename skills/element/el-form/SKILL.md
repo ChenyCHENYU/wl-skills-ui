@@ -1,8 +1,8 @@
 ---
 name: el-form
 description: |
-  审查和修复 Vue/Element Plus 表单控件尺寸、标签预算，以及平台 BaseForm/BaseQuery 字段冒号注入。
-applyTo: "**/*.{vue,ts,js,tsx,jsx}"
+  审查和修复 Vue/Element Plus 表单控件尺寸、日期弹层几何、标签预算，以及平台 BaseForm/BaseQuery 字段冒号注入。
+applyTo: "**/*.{vue,ts,js,tsx,jsx,css,scss}"
 ---
 
 # 表单控件与校验布局规范
@@ -26,6 +26,9 @@ AST 只自动处理可确定的平台字段：缺省/静态 `true` 改为 `false
 末尾冒号；保留其他属性和行为。动态 `showColon`、未明展开及文本拼接只报人工复核，
 不能覆盖它们来消除报告。未知自定义封装、未关联的平台字段和纯 Element 项目不套此约束。
 扫描不写文件；MCP 的修复入口仍只预演；实际 fix 复用计划哈希、快照、回退和自动复扫。
+
+对于工厂展开，先看扫描中的展开函数、具体行号及可能被覆盖的 `label` 或 `showColon`。
+同文件工厂只返回可证明不覆盖这两个字段的新对象时，可继续检查或修复外层字段。
 
 ## R006 — el-input / el-select 必须 `size="small"` 【中危】
 
@@ -51,6 +54,8 @@ el-date-picker 默认宽度不会自动撑满 el-form-item，必须显式设置�
 - <el-date-picker v-model="form.date" type="date" placeholder="请选择">
 + <el-date-picker style="width:100%" v-model="form.date" type="date" placeholder="请选择">
 ```
+
+右侧空白、全屏面板或日期选择区裁切时，对实际命中的页面或全局样式执行 `wl-ui scan --target <路径> --only R042`，按 `standards/ui/03-form.md` 同时检查单日历与范围。项目独立启动和嵌入门户均需确认面板几何、语言和日期回填。
 
 ---
 

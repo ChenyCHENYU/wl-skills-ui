@@ -54,6 +54,49 @@ test("known spread helpers cannot hide a late showColon override", () => {
   const override = `const props={showColon:true};` + typed(item("showColon:false,...props"));
   assert.equal(analyzeFormColon(override).issues[0].manualReview, true); assert.equal(fixFormColon(override).content, override);
 });
+test("R045 proves independent fresh helper results as in Produce form/query factories", () => {
+  const helpers = `
+const optionComponentProps = item => {
+  if (!item.optionKey) return undefined;
+  return { component: item.component, customProps: () => ({ label: 'component label' }) };
+};
+const fieldComponentProps = item => {
+  const optionProps = optionComponentProps(item);
+  if (optionProps) return optionProps;
+  return { customProps: () => ({ maxlength: item.maxLength }) };
+};
+const queryFieldComponentProps = item => {
+  const optionProps = optionComponentProps(item);
+  if (optionProps) return item.multiple ? { ...optionProps, customProps: () => ({ multiple: true }) } : optionProps;
+  return fieldComponentProps(item);
+};
+`;
+  const source = helpers + `
+const toFormItems = (fields: Field[]): BaseFormItemDesc[] =>
+  fields.map(item => ({ label: item.label, ...fieldComponentProps(item) }));
+const toQueryItems = (fields: Field[]): BaseQueryItemDesc[] =>
+  fields.map(item => ({ label: item.label, showColon: false, ...queryFieldComponentProps(item) }));
+`;
+  const found = analyzeFormColon(source);
+  assert.equal(found.issues.length, 1);
+  assert.equal(found.issues[0].severity, "error");
+  const applied = fixFormColon(source);
+  assert.equal(applied.changes, 1);
+  assert.equal(analyzeFormColon(applied.content).issues.length, 0);
+
+  const ambiguous = source.replace("if (optionProps) return optionProps;", "sendToPlugin(optionProps); if (optionProps) return optionProps;");
+  const unsure = analyzeFormColon(ambiguous).issues;
+  assert.equal(unsure.length, 2);
+  assert.ok(unsure.every(({ severity }) => severity === "review"));
+  assert.ok(unsure.every(({ reviewSources }) => reviewSources.some(({ field, source, line }) =>
+    field === "showColon" && /ComponentProps\(\)/.test(source) && line > 1)));
+  assert.equal(fixFormColon(ambiguous).content, ambiguous);
+
+  const shadowed = `const helpers = () => ({}); function build(helpers: () => Field): BaseFormItemDesc[] {
+    return [{ label: '名称', showColon: false, ...helpers() }];
+  }`;
+  assert.match(analyzeFormColon(shadowed).issues[0].description, /helpers\(\)/);
+});
 test("a later label spread cannot be repaired into a false clean result or mutate a shared descriptor", () => {
   const source = `const common={label:'姓名：'}; const items:BaseFormItemDesc[]=[{label:'姓名:',...common}];`;
   const found = analyzeFormColon(source); assert.equal(found.issues.length, 1); assert.equal(found.issues[0].manualReview, true); assert.equal(fixFormColon(source).content, source);
@@ -63,6 +106,41 @@ test("a later label spread cannot be repaired into a false clean result or mutat
   assert.equal(analyzeFormColon(localFinal).issues.length, 0);
   const duplicate = `const items:BaseFormItemDesc[]=[{label:'旧标签：',label:'姓名',showColon:false}];`;
   assert.equal(analyzeFormColon(duplicate).issues.length, 0);
+});
+
+test("R045 resolves nested literal spreads in object order and fixes only the effective properties", () => {
+  const source = typed("{ label: '旧标签', showColon: false, ...{ label: '编号：', ...{ showColon: true } }, name: 'code' }");
+  const [finding] = analyzeFormColon(source).issues;
+  assert.equal(finding.severity, "error");
+  assert.equal(finding.fixable, true);
+  const repaired = fixFormColon(source);
+  assert.equal(repaired.changes, 2);
+  assert.match(repaired.content, /label: '旧标签', showColon: false/);
+  assert.match(repaired.content, /label: "编号", \.\.\.\{ showColon: false \}/);
+  assert.equal(analyzeFormColon(repaired.content).issues.length, 0);
+  assert.equal(analyzeFormColon(typed("{ ...{ label: '旧标签：', showColon: true }, label: '编号', showColon: false }")).issues.length, 0);
+  assert.equal(analyzeFormColon(typed("{ ...{ label: '编号', showColon: false }, ...{ name: 'code' } }")).issues.length, 0);
+});
+
+test("R045 distinguishes stable named spreads, unproven overrides and writable local descriptors", () => {
+  const source = "const shared = { label: '编号：', showColon: true };\n" + typed("{ ...shared, name: 'code' }");
+  const [inherited] = analyzeFormColon(source).issues;
+  assert.equal(inherited.severity, "review");
+  assert.match(inherited.description, /共享对象/);
+  assert.deepEqual(inherited.reviewSources, ["label", "showColon"].map(field => ({field, source: "...shared", line: 2})));
+  assert.equal(fixFormColon(source).content, source);
+  const safe = source.replace("编号：", "编号").replace("true", "false");
+  assert.equal(analyzeFormColon(safe).issues.length, 0);
+  for (const reference of ["receive(shared);", "const alias = shared; alias.label = '污染：';", "shared.showColon = true;", "export { shared };"]) {
+    const escaped = safe.replace("\n", `\n${reference}\n`);
+    const [finding] = analyzeFormColon(escaped).issues;
+    assert.equal(finding.severity, "review");
+    assert.match(finding.description, /可能提供或覆盖 label/);
+    assert.equal(fixFormColon(escaped).content, escaped);
+  }
+  const unknown = typed("{ name: 'code', ...external } ");
+  assert.equal(analyzeFormColon(unknown).issues[0].severity, "review");
+  assert.equal(fixFormColon(unknown).content, unknown);
 });
 test("mutable shared spread state and reassigned helpers are reviewed instead of trusting their initializer", () => {
   for (const source of [

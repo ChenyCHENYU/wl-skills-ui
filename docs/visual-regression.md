@@ -55,6 +55,19 @@ pnpm release:check
 升级 Playwright、Chromium 或字体后，应单独提交基准变化并人工审图，不能把更新截图当成
 消除失败的常规手段。
 
+### 用消费项目的已安装依赖复验
+
+消费项目使用定制 Vue 或 Element Plus 版本时，可以指向其已经完成依赖安装的目录。
+测试服务从该目录读取 Vue 编译器与两个依赖的本地版本，包与测试工程继续使用原锁文件。
+示例只运行单日历、范围日历及菜单往返的几何用例。
+
+```bash
+WL_UI_VISUAL_CONSUMER=/path/to/workspace/wl-ui-produce \
+  pnpm test:visual:contracts --grep '旧皮肤单日历 date 网格|双日历 date-range |真实页签空态'
+```
+
+测试服务会显示实际使用的 Vue 与 Element Plus 版本。该矩阵复用本机项目依赖，运行的是隔离页面及模拟 AG 结构。
+
 ## 增加场景
 
 优先向现有固定尺寸区域加入最小状态，不复制整套业务页面。每个缺陷至少提供一个

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { getRules, normalizeIssue } from "./rules/index.mjs";
 import {
   createCoverageCollector,
@@ -9,6 +9,7 @@ import {
 import { loadExemptConfig } from "./exempt.mjs";
 import { collectChangedVueFiles } from "./changed.mjs";
 import { parseVueSfc, SFC_PARSER_MODES } from "./sfc-parser.mjs";
+import { styleDependencyExtensions, traceChangedStyles } from "./style-dependencies.mjs";
 import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
 import { expandRuleSelector, selectRuleCallbacks } from "./rule-selector.mjs";
 
@@ -21,6 +22,65 @@ export function expandRuleRange(input = "") {
  * 扫描与修复共用，保证两边看到同一文件集合。
  */
 export function sourceExtensions(rules) { return [...new Set([".vue", ...rules.flatMap(rule => rule.sourceExtensions || [])])]; }
+
+const IMPACT_STYLE_LIMIT = 128;
+
+function pathPreview(paths) {
+  const preview = [];
+  let bytes = 0;
+  for (const path of paths.sort()) {
+    bytes += Buffer.byteLength(JSON.stringify(path)) + 1;
+    if (bytes > 960 || preview.length >= 12) break;
+    preview.push(path);
+  }
+  return preview;
+}
+
+export function collectChangedScanScope({ projectRoot, targetDir, base, rules, excludeDirs }) {
+  const result = collectChangedVueFiles({
+    projectRoot, targetDir, base, extensions: sourceExtensions(rules),
+    layoutStyles: rules.some((rule) => rule.id === "R046"),
+  });
+  if (result.fallback || !result.styles.length) return result;
+  const root = realpathSync(projectRoot);
+  const target = resolve(root, relative(projectRoot, targetDir));
+  const label = (path) => relative(root, path).replaceAll("\\", "/");
+  const styles = result.styles.map((path) => relative(projectRoot, path))
+    .filter((path) => !path.split(sep).slice(0, -1).some(part => excludeDirs.includes(part)))
+    .map((path) => resolve(root, path));
+  if (!styles.length) return result;
+  const owners = new Set();
+  const scope = styles.length > IMPACT_STYLE_LIMIT ? { impact: new Map(), limitReached: true } :
+    traceChangedStyles({ files: walkSourceFiles(root, excludeDirs, root, styleDependencyExtensions), projectRoot: root, styles });
+  let tracedOwners = false;
+  const unresolved = [];
+  for (const style of styles) {
+    const impact = scope.impact.get(style);
+    let outsideTarget = false;
+    for (const page of impact?.pages || []) {
+      if (page === target || page.startsWith(target + sep)) {
+        owners.add(label(page));
+        result.files.add(resolve(projectRoot, label(page)));
+      } else {
+        outsideTarget = true;
+      }
+    }
+    if (impact?.indirect) tracedOwners = true;
+    if (scope.limitReached || !impact || impact.unresolved || outsideTarget) unresolved.push(style);
+  }
+  return {
+    ...result,
+    layoutImpact: {
+      status: unresolved.length ? "unverified" : tracedOwners ? "traced-owners-found" : "direct-owners-found",
+      pages: pathPreview([...owners]),
+      pageCount: owners.size,
+      unresolvedStyles: pathPreview(unresolved.map(label)),
+      unresolvedCount: unresolved.length,
+      limitReached: scope.limitReached,
+      ...(unresolved.length ? { next: "将可能受影响的 Vue 目录纳入扫描，并对全局样式和间接引入执行浏览器验证。" } : {}),
+    },
+  };
+}
 
 export function* walkVue(target, excludes, projectRoot) { yield* walkSourceFiles(target, excludes, projectRoot); }
 
@@ -80,7 +140,7 @@ export function scanFiles({
   let exemptFileCount = 0;
   const exempt = exemptConfig || { isExempt: () => false, exemptPaths: [] };
   const coverage = createCoverageCollector();
-  const parserCounts = { fast: 0, sfc: 0, script: 0 };
+  const parserCounts = { fast: 0, sfc: 0, script: 0, style: 0 };
   const parserWarnings = new Set();
   const parserErrors = [];
   const checkedFiles = [];
@@ -93,12 +153,19 @@ export function scanFiles({
     // 报告、豁免和 changed-only 必须共享“项目根相对路径”。以 target 为基准时，
     // `--target src` 无法命中 `src/**` 豁免，扫描单文件还会得到空文件名。
     const relPath = relative(resolve(projectRoot), filePath).replace(/\\/g, "/");
-    const isVue = filePath.endsWith(".vue");
+    const extension = extname(filePath);
+    const isVue = extension === ".vue";
+    const isStyle = [".css", ".scss"].includes(extension);
     const parsed = isVue ? parseVueSfc(content, {
       filename: relPath,
       mode: parser,
       projectRoot,
-    }) : { parser: "script", template: { text: "", lineOffset: 0 }, styles: [], scripts: [], warnings: [], errors: [] };
+    }) : {
+      parser: isStyle ? "style" : "script",
+      template: { text: "", lineOffset: 0 },
+      styles: isStyle ? [{ text: content, lineOffset: 0, scoped: false }] : [],
+      scripts: [], warnings: [], errors: [],
+    };
     parserCounts[parsed.parser] += 1;
     for (const warning of parsed.warnings) parserWarnings.add(warning);
     const { text: template, lineOffset } = parsed.template;
@@ -115,19 +182,22 @@ export function scanFiles({
     }
 
     const fileIssues = [];
+    const context = { parsed, profile, projectRoot };
     for (const rule of rules) {
       if (isVue && typeof rule.check === "function") {
         fileIssues.push(
-          ...executeRule(rule, "check", template, relPath, lineOffset, executions),
+          ...executeRule(rule, "check", template, relPath, lineOffset, executions, context),
         );
       }
-      if (typeof rule.checkSource === "function") fileIssues.push(...executeRule(rule, "checkSource", content, relPath, 0, executions, { parsed: isVue ? parsed : undefined }));
+      if (typeof rule.checkSource === "function" && (isVue || rule.sourceExtensions?.includes(extension))) {
+        fileIssues.push(...executeRule(rule, "checkSource", content, relPath, 0, executions, isVue ? context : undefined));
+      }
     }
     for (const styleBlock of parsed.styles) {
       for (const rule of rules) {
-        if (typeof rule.checkStyle === "function") {
+        if (typeof rule.checkStyle === "function" && (isVue || rule.sourceExtensions?.includes(extension))) {
           fileIssues.push(
-            ...executeRule(rule, "checkStyle", styleBlock.text, relPath, styleBlock.lineOffset, executions),
+            ...executeRule(rule, "checkStyle", styleBlock.text, relPath, styleBlock.lineOffset, executions, styleBlock),
           );
         }
       }
@@ -212,11 +282,12 @@ export function scanProject(options = {}) {
   let fileFilter = null;
   let changed = { requested: false, fallback: false };
   if (options.changedOnly || options.changed) {
-    const result = collectChangedVueFiles({
+    const result = collectChangedScanScope({
       projectRoot,
       targetDir,
       base: options.base || "HEAD",
-      extensions: sourceExtensions(rules),
+      rules,
+      excludeDirs: options.excludeDirs || ["node_modules", "dist", ".git"],
     });
     if (result.fallback) {
       changed = { requested: true, fallback: true, reason: result.reason };
@@ -230,6 +301,7 @@ export function scanProject(options = {}) {
         fallback: false,
         files: result.files.size,
         base: options.base || "HEAD",
+        ...(result.layoutImpact ? { layoutImpact: result.layoutImpact } : {}),
       };
     }
   }

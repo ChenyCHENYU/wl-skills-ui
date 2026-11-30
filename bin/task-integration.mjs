@@ -9,6 +9,8 @@ import { GATEWAY_PATH } from "./task-gateway.mjs";
 import { TASK_OPTIONS } from "./cli-catalog.mjs";
 import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
 import { getRules } from "../scanner/rules/index.mjs";
+import { sourceExtensions } from "../scanner/engine.mjs";
+import { integrationCheckStatus } from "../scanner/integration.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -66,7 +68,17 @@ export function taskOptions(projectRoot, extra = {}) {
   const actualRoot = realpathSync(resolve(projectRoot));
   return { projectRoot: actualRoot, packageName: pkg.name, packageVersion: pkg.version, storageDir: ".wl-skills/state/ui/runs",
     ruleFiles: projectEvidencePaths(actualRoot, [join(root, "standards/rules.json"), join(root, "scanner/rules")]),
-    configFiles: projectEvidencePaths(actualRoot, ["package.json", ".wl-skills/config.json", ".wl-ui-profile.json", ".wl-exempt.json"].map((rel) => join(actualRoot, rel))), ...extra };
+    configFiles: projectEvidencePaths(actualRoot, ["package.json", ".wl-skills/config.json", ".wl-ui-profile.json", ".wl-exempt.json"].map((rel) => join(actualRoot, rel))),
+    scopeFileRelevant(file, plan) {
+      if (plan.targets.some(target => resolve(actualRoot, target) === resolve(actualRoot, file))) return true;
+      const rules = getRules({ profile: plan.decision?.profile }).filter(rule => plan.decision?.requiredRules?.includes(rule.id));
+      return sourceExtensions(rules).some(extension => file.endsWith(extension)) && !/\.d\.[cm]?ts$/.test(file);
+    },
+    pendingVerificationForDisplay(tools) {
+      const pending = new Set(tools.flatMap(tool => tool.checks.filter(check => check.status === "unverified").map(check => check.id)));
+      if (pending.has("R046")) pending.delete("R046-style-impact");
+      return [...pending];
+    }, ...extra };
 }
 
 function projectEvidencePaths(projectRoot, candidates) {
@@ -125,6 +137,11 @@ function independentClauseSkills(declared, routed, active) {
 function scopedCatalog(catalog, task) {
   const matched = catalog.map((skill) => ({ ...skill, triggers: [...new Set([...skill.triggers, ...skill.intentPatterns.flatMap((pattern) => task.match(new RegExp(pattern, "gi")) || [])])] }));
   const refinements = new Set(matched.filter((skill) => skill.triggers.some((trigger) => taskIntent.phraseMatches(task, trigger))).flatMap((skill) => skill.refines));
+  // 「表格高度污染」里的表格是故障对象。保留单独要求的表格规范任务。
+  if (/(?:表格|el-table)[^，。；;\n]{0,6}(?:高度污染|高度链)/i.test(task)
+    && !/对齐|居中|空态|空状态|操作列|选择列|分页|另一个表格|另一张表格/.test(task)) {
+    refinements.add("element/el-table");
+  }
   return matched.map((skill) => refinements.has(skill.id) ? { ...skill, triggers: [] } : skill);
 }
 
@@ -212,22 +229,53 @@ export function finishUiCheck(execution, facts) {
 export function scanFacts(result, issues = result.issues || result.allIssues) {
   const checked = result.fileCount - result.exemptFileCount;
   const errors = issues.filter((issue) => issue.severity === "error").length;
+  const ruleChecks = result.ruleExecutions.map((item) => ruleFact(item, issues));
+  const layoutImpact = result.changed?.layoutImpact;
+  const hasPass = ruleChecks.some((rule) => rule.status === "passed");
+  const layoutPending = layoutImpact?.unresolvedCount > 0;
+  const scanStatus = errors > 0 ? "failed" : hasPass ? "passed" : "unverified";
+  const validationStatus = scanStatus === "passed" && layoutPending ? "partial" : scanStatus;
+  const layoutRule = layoutPending && ruleChecks.find((check) => check.id === "R046");
+  if (layoutRule && layoutRule.status !== "failed") {
+    layoutRule.status = "unverified";
+    layoutRule.reason = "R046 样式影响范围待核验，已检查页面的发现见扫描报告。";
+  }
+  const checks = checked > 0
+    ? [{ id: "scan", status: scanStatus, reason: `${checked} non-exempt source files inspected; see individual rule evidence` }, parserFact(result.parsing), ...ruleChecks]
+    : [{ id: "scan", status: "skipped", reason: "No non-exempt source file scanned" }];
+  if (layoutPending) checks.push({ id: "R046-style-impact", status: "unverified",
+    reason: `${layoutImpact.unresolvedCount} 个样式变更的页面影响范围待确认。${layoutImpact.next}`,
+    evidencePaths: layoutImpact.unresolvedStyles });
   return {
-    exitCode: 0, validationStatus: checked > 0 ? errors > 0 ? "failed" : "passed" : "unverified",
+    exitCode: 0, validationStatus,
     checkedFiles: result.checkedFiles || [],
-    checks: checked > 0 ? [{ id: "scan", status: errors > 0 ? "failed" : "passed", reason: `${checked} non-exempt source files actually scanned` }, parserFact(result.parsing), ...result.ruleExecutions.map((item) => ruleFact(item, issues))] : [{ id: "scan", status: "skipped", reason: "No non-exempt source file scanned" }],
-    summary: { files: result.fileCount, checkedFiles: checked, exemptFiles: result.exemptFileCount, errors, parsing: result.parsing, rules: result.ruleExecutions },
+    checks,
+    summary: { files: result.fileCount, checkedFiles: checked, exemptFiles: result.exemptFileCount, errors, parsing: result.parsing, rules: result.ruleExecutions, ...(layoutImpact ? { layoutImpact } : {}) },
   };
 }
 
 export function integrationFacts(checks, exitCode = 0) {
-  return { exitCode, validationStatus: checks.some((check) => !check.ok) ? "failed" : "passed", checks: checks.map((check) => ({ id: check.id, status: check.ok ? "passed" : "failed", reason: check.description })), summary: { scope: "dependency-and-runtime-integration-only", sourceRulesVerified: false } };
+  const records = checks.map((check) => ({ id: check.id, status: integrationCheckStatus(check), reason: check.description }));
+  const validationStatus = records.some((check) => check.status === "failed") ? "failed"
+    : records.some((check) => check.status === "unverified") ? "partial" : "passed";
+  return { exitCode, validationStatus, checks: records, summary: { scope: "dependency-and-runtime-integration-only", sourceRulesVerified: false, runtimeLoadVerified: false } };
+}
+
+export function fixPreviewFacts(preview, scan, exitCode = 0) {
+  return {
+    exitCode,
+    validationStatus: "unverified",
+    checkedFiles: scan.checkedFiles,
+    checks: [{ id: "fix-plan", status: preview.status === "unscanned" ? "skipped" : "passed", reason: preview.message }],
+    summary: { dryRun: true, preview },
+  };
 }
 
 function parserFact(parsing) {
   if (parsing.errors?.length) return { id: "sfc-parse", status: "failed", reason: `${parsing.errors.length} actual compiler parse errors` };
   if (parsing.used.fast > 0) return { id: "sfc-parse", status: "skipped", reason: "Fast parser extracts blocks; it does not validate Vue syntax" };
   if (parsing.used.script > 0) return { id: "sfc-parse", status: "passed", reason: `Actual JS/TS AST parse for ${parsing.used.script} source files; script type correctness is outside this check` };
+  if (!parsing.used.sfc && parsing.used.style > 0) return { id: "sfc-parse", status: "not-applicable", reason: "Standalone CSS/SCSS had literal style rules scanned; no Vue file was parsed" };
   return { id: "sfc-parse", status: "passed", reason: "Actual compiler SFC parse; script type correctness is outside this check" };
 }
 

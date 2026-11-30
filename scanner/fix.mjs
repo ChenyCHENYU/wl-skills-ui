@@ -499,3 +499,20 @@ export function runFix({
     snapshotId,
   };
 }
+
+export function describeFixPreview(plan, scanned, issues = scanned.issues) {
+  const hasChecks = scanned.ruleExecutions.some((rule) => rule.calls > 0);
+  const enabled = new Set(plan.enabledRules);
+  const manualIssues = plan.totalChanges > 0
+    ? issues.filter((issue) => !enabled.has(issue.rule) || issue.manualReview || issue.fixable === false).length
+    : issues.length;
+  const status = plan.totalChanges > 0 ? "fixable" : issues.length > 0 ? "manual-review" : hasChecks ? "clean" : "unscanned";
+  const message = {
+    fixable: `已预演 ${plan.totalChanges} 处可修复改动${manualIssues ? `，另有 ${manualIssues} 项需人工处理` : ""}。应用后需复检。`,
+    "manual-review": `发现 ${manualIssues} 项现有问题，此计划未生成自动改动。请查看扫描结果并人工处理。`,
+    clean: "所选检查已执行，当前范围未发现问题。",
+    unscanned: "所选检查在当前目标上未执行。请核对目标、规则范围和豁免。",
+  }[status];
+  return { status, message, checkedFiles: scanned.checkedFiles.length, issueCount: issues.length,
+    manualIssues, plannedChanges: plan.totalChanges };
+}

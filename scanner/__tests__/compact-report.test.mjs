@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { generateReport } from "../report.mjs";
+import { getRule } from "../../standards/rules-loader.mjs";
 
 describe("compact scan report", () => {
   it("按文件压缩重复字段，同时保留修复所需信息", () => {
@@ -93,6 +94,15 @@ describe("compact scan report", () => {
     );
     assert.equal(second.issuesByFile["A.vue"][0][2], "second");
     assert.equal(second.page.nextCursor, null);
+
+    const mixed = JSON.parse(generateReport([
+      issues[0],
+      { ...issues[1], severity: "review", suggestion: "inspect actual DOM" },
+    ], 1, "compact-v2"));
+    assert.deepEqual(mixed.issuesByFile["A.vue"], [
+      [1, "R001", "first"],
+      [2, "R001", "second", { severity: "review", suggestion: "inspect actual DOM" }],
+    ]);
   });
 
   it("summary 不输出逐条 issue 明细", () => {
@@ -132,6 +142,6 @@ describe("compact scan report", () => {
       1,
       "markdown",
     );
-    assert.match(markdown, /禁止用裸 \.el-date-picker 几何样式设置输入宽度/);
+    assert.ok(markdown.includes(`| R042 | ${getRule("R042").title} |`));
   });
 });

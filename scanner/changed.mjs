@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { isLocalStyle } from "./style-dependencies.mjs";
 
 function gitPaths(projectRoot, args) {
   const result = spawnSync("git", args, {
@@ -22,18 +24,14 @@ function gitPaths(projectRoot, args) {
  * 收集相对指定 base、新工作区和未跟踪文件中的 Vue 变更。
  * Git 不可用或 base 无效时返回 fallback=true，调用方必须退回全量扫描，避免漏检。
  */
-export function collectChangedVueFiles({ projectRoot, targetDir, base = "HEAD", extensions = [".vue"] }) {
+export function collectChangedVueFiles({ projectRoot, targetDir, base = "HEAD", extensions = [".vue"], layoutStyles = false }) {
   const commands = [];
+  const changes = ["diff", "--name-only", layoutStyles ? "--diff-filter=ACDMR" : "--diff-filter=ACMR", "-z"];
+  if (layoutStyles) changes.push("--no-renames");
   if (base && base !== "HEAD") {
-    commands.push([
-      "diff",
-      "--name-only",
-      "--diff-filter=ACMR",
-      "-z",
-      `${base}...HEAD`,
-    ]);
+    commands.push([...changes, `${base}...HEAD`]);
   }
-  commands.push(["diff", "--name-only", "--diff-filter=ACMR", "-z", "HEAD"]);
+  commands.push([...changes, "HEAD"]);
   commands.push(["ls-files", "--others", "--exclude-standard", "-z"]);
 
   const relativePaths = new Set();
@@ -45,11 +43,14 @@ export function collectChangedVueFiles({ projectRoot, targetDir, base = "HEAD", 
 
   const targetRoot = resolve(targetDir);
   const files = new Set();
+  const styles = [];
   for (const file of relativePaths) {
-    if (!extensions.some(extension => file.toLowerCase().endsWith(extension)) || /\.d\.[cm]?ts$/i.test(file)) continue;
     const absolute = resolve(projectRoot, file);
+    if (layoutStyles && isLocalStyle(file)) styles.push(absolute);
+    if (!extensions.some(extension => file.toLowerCase().endsWith(extension)) || /\.d\.[cm]?ts$/i.test(file)) continue;
+    if (layoutStyles && !existsSync(absolute)) continue;
     const rel = relative(targetRoot, absolute);
     if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) files.add(absolute);
   }
-  return { files, fallback: false, reason: "" };
+  return { files, styles, fallback: false, reason: "" };
 }

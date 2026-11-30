@@ -115,3 +115,55 @@ test("数据 viewport 暂时收缩到零，空态预算也不累计宿主留白"
   await expect(page.locator('.el-tab-pane:not([style*="display: none"]) .ag-grid-table')).toHaveAttribute("style", floor!);
   expect((await geometry(page)).body[1]).toBeLessThanOrEqual((await geometry(page)).body[0]);
 });
+
+test("原生多表冷开、数据加载与缩放后高度和尺寸观察收敛", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto("/scroll-lifecycle.html?native-tables");
+  const workspace = page.getByTestId("native-workspace");
+  await expect(workspace.getByText("暂无数据", { exact: true })).toHaveCount(3);
+  await workspace.evaluate((element) => {
+    const observer = new ResizeObserver((entries) => {
+      element.setAttribute("data-resize-count", String(Number(element.getAttribute("data-resize-count")) + entries.length));
+    });
+    for (const target of element.querySelectorAll('[data-testid="native-panel"], .el-table')) observer.observe(target);
+  });
+  const expectStableHeights = () => workspace.evaluate(async (element) => {
+    const snapshot = () => ({
+      workspace: element.clientHeight,
+      viewport: document.documentElement.clientHeight,
+      document: document.documentElement.scrollHeight,
+      panels: Array.from(element.querySelectorAll<HTMLElement>('[data-testid="native-panel"]'),
+        (panel) => [panel.clientHeight, panel.querySelector<HTMLElement>(".el-table")!.clientHeight]),
+      resizeCount: Number(element.getAttribute("data-resize-count")),
+    });
+    const frames = (remaining: number) => new Promise<void>((resolve) => {
+      const tick = () => --remaining <= 0 ? resolve() : requestAnimationFrame(tick);
+      requestAnimationFrame(tick);
+    });
+    await frames(15);
+    const before = snapshot();
+    await frames(20);
+    return { before, after: snapshot() };
+  });
+  const initial = await expectStableHeights();
+  expect(initial.after).toEqual(initial.before);
+  expect(initial.after.resizeCount).toBeGreaterThan(0);
+  expect(initial.after.panels).toHaveLength(3);
+  await page.getByRole("button", { name: "加载数据", exact: true }).click();
+  await expect(workspace.getByText("暂无数据", { exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 920, height: 720 });
+  const resized = await expectStableHeights();
+  expect(resized.after).toEqual(resized.before);
+  expect(resized.after.workspace).toBeLessThan(initial.after.workspace);
+  expect(resized.after.document).toBeLessThanOrEqual(resized.after.viewport);
+  for (const [host, table] of resized.after.panels) {
+    expect(host).toBeGreaterThan(0);
+    expect(table).toBe(host);
+  }
+  const viewport = workspace.locator(".el-table__body-wrapper .el-scrollbar__wrap").first();
+  await viewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await test.info().attach("native-multitable-resize-evidence", {
+    body: JSON.stringify({ initial, resized }, null, 2), contentType: "application/json",
+  });
+});

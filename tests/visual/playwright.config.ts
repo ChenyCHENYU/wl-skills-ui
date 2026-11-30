@@ -50,7 +50,7 @@ export default defineConfig({
   webServer: {
     command: "pnpm exec vite --config vite.config.ts",
     url: "http://127.0.0.1:4178",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env.CI && !process.env.WL_UI_VISUAL_CONSUMER,
     timeout: 120_000,
   },
 });

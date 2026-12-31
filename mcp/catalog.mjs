@@ -1,6 +1,6 @@
 /** MCP registrations: server tools/list, validation, recording and protocol inventory use this module. */
 import { createRequire } from "node:module";
-import { listProfiles } from "../standards/profiles-loader.mjs";
+import { listProfiles, THEME_ROLES } from "../standards/profiles-loader.mjs";
 
 const require = createRequire(import.meta.url);
 const receipt = require("../bin/task-observability.schema.json");
@@ -42,10 +42,14 @@ export const MCP_TOOLS = [
     name: "wl_ui_check",
     ...RECEIPT_ONLY,
     description:
-      "检查项目的 tokens、styles 和 runtime 静态接入配置。",
+      "核查主题装载、联邦入口、组件库令牌与业务越权覆盖。",
     inputSchema: {
       type: "object",
       properties: {
+        theme: { type: "string", enum: require("../dist/theme-ids.json"), description: "核对入口声明的初始主题，不替代登录后验收。" },
+        role: { type: "string", enum: THEME_ROLES, description: "基座、库、继承方、独立、兼容或局部装载。优先采用项目绑定。" },
+        entry: { ...text, description: "自定义主入口文件" },
+        remoteEntry: { ...text, description: "自定义联邦入口文件" },
         project: {
           type: "string",
           description: "项目根目录，默认 WL_PROJECT_ROOT 或当前目录",

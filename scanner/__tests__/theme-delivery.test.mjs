@@ -41,7 +41,7 @@ function fixture(t) {
 test("原生路径支持命名别名、命名空间、CSS、JS 和 SCSS 等入口", t => {
   const f = fixture(t);
   for (const [file, source, name] of [
-    [src, initiative, "base"],
+    [src, initiative, "walsin"],
     [src, `import * as api from "${pkg}/theme"; api.installDesignSystem({theme:"walsin"})`, "walsin"],
     [src, sheet("base"), "base"],
     ["index.html", `<link rel="stylesheet" href="/node_modules/${pkg}/dist/themes/walsin.css?v=1">`, "walsin"],
@@ -111,7 +111,7 @@ test("同一进程交替扫描时仅替换当前主题唯一映射的色值，�
 <style>.a{color:#3157d5; border-color:#c23849; background:#002a8f}
 /* .example { color:#3157d5 } */ .b{fill:url(#3157d5);color:var(--main, #3157d5)}</style>`;
   f.page(markup);
-  f.put(src, initiative);
+  f.put(src, `${loader} apply({theme:"base"});`);
   const initial = f.scan();
   assert.equal(initial.filter(i => i.rule === "R016").length, 3);
   assert.equal(initial.filter(i => i.manualReview && i.fixable === false).length, 2);
@@ -121,7 +121,7 @@ test("同一进程交替扫描时仅替换当前主题唯一映射的色值，�
   f.put(src, sheet("walsin"));
   assert.throws(() => f.fix({ expectedPlanHash: plan.planHash }), /计划已变化/);
   assert.equal(f.fix({ dryRun: true }).totalChanges, 1);
-  f.put(src, initiative);
+  f.put(src, `${loader} apply({theme:"base"});`);
   f.fix({ expectedPlanHash: plan.planHash });
   assert.equal((f.text().match(/var\(--wl-color-primary\)/g) || []).length, 2);
   assert.ok(f.text().includes('"<style>.a{color:#3157d5}</style>"'));

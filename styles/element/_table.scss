@@ -1,6 +1,7 @@
 // styles/element/_table.scss — el-table 表头颜色覆盖
 // jh-ui table.scss 表头颜色为硬编码，此处用 CSS 变量覆盖
 
+@use "./table-density";
 @use "../scope" as skin;
 @use "./column-center";
 

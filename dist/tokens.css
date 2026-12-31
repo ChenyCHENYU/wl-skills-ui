@@ -1,6 +1,7 @@
 /* 由 pnpm run sync:tokens 生成，请在 scripts/design-system 中维护。 */
 :root body {
   --wl-theme-delivery: legacy;
+  --wl-theme-id: walsin;
   --wl-font-family-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", Arial, sans-serif;
   --wk-font-family-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", Arial, sans-serif !important;
   --wl-color-danger: #bb2d3f;

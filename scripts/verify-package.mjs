@@ -309,7 +309,10 @@ if (errors.length > 0) {
 
 const runtime = await import("../es/index.js");
 const theme = await import("@agile-team/wl-skills-ui/theme");
-if (typeof theme.installDesignSystem !== "function") errors.push("缺少主题装载器 installDesignSystem");
+for (const name of ["installDesignSystem", "installPlatformTheme", "getPlatformTheme", "resolveEnterpriseBrand"]) {
+  if (typeof theme[name] !== "function") errors.push("缺少主题入口 " + name);
+}
+for (const file of ["scanner/theme-ownership.mjs", "scanner/theme-policy.mjs", "docs/enterprise-themes.md"]) requireFile(file);
 for (const brand of ["base", "walsin"]) {
   const entry = "@agile-team/wl-skills-ui/theme/" + brand;
   const css = readFileSync(fileURLToPath(import.meta.resolve(entry + ".css")), "utf8");

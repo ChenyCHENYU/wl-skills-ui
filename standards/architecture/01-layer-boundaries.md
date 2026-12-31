@@ -42,7 +42,7 @@ Profile 组合组件能力，具体清单以 `standards/profiles.json` 为准。
 
 维护者修改包内 `scripts/design-system/base.json` 与独立品牌差异文件，使用 `npm run sync:tokens` 同步 CSS、SCSS、运行时保护清单和扫描色板。已生成文件由 `npm run check:tokens` 验证。业务项目不维护副本。
 
-原生主题默认 `base`，由基座统一装载，支持静态 CSS 和动态切换二选一。历史皮肤继续使用华新值，运行时保护仅处理兼容路径。在组件源码中消费 `--wl-*` 语义变量，适配器保留现有 `--el-*` 与 `--wk-*`。接入详情和验收示例见[设计体系](../../docs/design-system.md)。
+原生主题默认华新 `walsin`，标准主题显式指定 `base`，由基座统一装载，支持静态 CSS 和动态切换二选一。历史皮肤继续使用华新值，运行时保护仅处理兼容路径。在组件源码中消费 `--wl-*` 语义变量，适配器保留现有 `--el-*` 与 `--wk-*`。接入详情和验收示例见[设计体系](../../docs/design-system.md)。
 
 ## Element Plus 覆盖边界
 

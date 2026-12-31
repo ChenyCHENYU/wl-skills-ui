@@ -178,7 +178,7 @@ test("CLI and MCP dry-run distinguish clean, unscanned, manual and fixable witho
 
 test("原生主题与旧锁互斥，CLI 和 MCP 对路径与静态验收边界的判定一致", t => {
   const f = fixture(t);
-  const setup = 'import { installDesignSystem } from "@agile-team/wl-skills-ui/theme"; installDesignSystem();';
+  const setup = 'import { installDesignSystem } from "@agile-team/wl-skills-ui/theme"; installDesignSystem({theme:"base"});';
   for (const legacy of [false, true]) {
     f.write("src/main.ts", setup + (legacy ? 'import "@agile-team/wl-skills-ui/runtime/auto";' : ""));
     const cli = f.cli(["check", "--output", "json"]);
@@ -195,4 +195,53 @@ test("原生主题与旧锁互斥，CLI 和 MCP 对路径与静态验收边界�
     assert.equal(result.preview.status, legacy ? "manual-review" : "fixable");
     assert.equal(result.preview.plannedChanges, legacy ? 0 : 1);
   }
+});
+
+test("基座接管后业务仍受约束，CLI 与 MCP 同步识别越权覆盖，移除后复验", t => {
+  const f = fixture(t);
+  f.write("package.json", JSON.stringify({ wlSkills:{ui:{themeRole:"child"}}, dependencies:{ vue:"3.5.0","element-plus":"2.2.6" } }));
+  f.write("src/main.ts", 'import "./business.css";');
+  f.write("src/business.css", ".item { --el-color-primary: #aabbcc; }");
+  const run = () => f.cli(["check","--output","json"]).checks[0];
+  const before = run();
+  assert.equal(before.theme.role, "child");
+  assert.equal(before.status,"failed");
+  assert.equal(before.theme.findings[0].file,"src/business.css");
+  assert.deepEqual(f.mcp("wl_ui_check").checks[0],before);
+  const gate = spawnSync(process.execPath,[cli,"check","--fail-on-error"],{cwd:f.root,encoding:"utf8"});
+  assert.equal(gate.status,1);
+  assert.match(gate.stdout,/business.css:1/);
+  f.write("src/business.css",".item { color:var(--wl-color-primary); }");
+  assert.equal(run().status,"passed");
+  assert.equal(f.mcp("wl_ui_check").checks[0].status,"passed");
+});
+
+test("MCP 指定组件库角色只验证组件，不强制引入应用级主题", t => {
+  const f = fixture(t);
+  f.write("src/theme.scss", "html .el-table--default th { height:36px }");
+  const params = { role: "library", entry:"src/theme.scss" };
+  const result = f.mcp("wl_ui_check", params);
+  assert.equal(result.checks[0].status,"failed");
+  f.write("src/theme.scss", "html .el-table--default th { height:var(--wl-table-header-height, 36px) }");
+  assert.equal(f.mcp("wl_ui_check",params).checks[0].status,"passed");
+});
+
+test("联邦模块和其真实依赖按继承方约束检查，目录叫 example 也不会漏检或误扫未引用的示例", t => {
+  const f = fixture(t);
+  const remote = "src/views/example/style/index.vue";
+  mkdirSync(join(f.root, "src/views/example/style"), { recursive:true });
+  mkdirSync(join(f.root, "examples"));
+  f.write("src/main.ts", 'import { installPlatformTheme } from "@agile-team/wl-skills-ui/theme"; installPlatformTheme()');
+  f.write(remote, '<script setup lang="ts">import "../../../../examples/active";import {updateElementPlusTheme as paint} from "@jhlc/common-core/src/util/color";const change = () => paint("primary", color)</script>');
+  const extra = 'import {installPlatformTheme} from "@agile-team/wl-skills-ui/theme";export const boot=()=>installPlatformTheme()';
+  f.write("examples/active.ts", extra);
+  f.write("examples/not-in-use.ts", extra);
+  const check = () => f.cli(["check","--role","standalone","--output","json"]).checks[0];
+  const before = check();
+  assert.equal(before.status,"failed");
+  assert.deepEqual(before.theme.findings.map(f => f.file).sort(), ["examples/active.ts",remote]);
+  assert.deepEqual(f.mcp("wl_ui_check", { role:"standalone" }).checks[0],before);
+  f.write("examples/active.ts", "export {}");
+  f.write(remote, '<script setup lang="ts">import {getPlatformTheme} from "@agile-team/wl-skills-ui/theme"; const change = () => getPlatformTheme().setTheme("base")</script>');
+  assert.equal(check().status,"passed");
 });

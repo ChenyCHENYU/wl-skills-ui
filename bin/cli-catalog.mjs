@@ -32,6 +32,9 @@ export const CONTRACT_OPTIONS = {
   project: { type: "string", default: "." }, scenario: { type: "string", default: "" },
 };
 
+const THEME_CHECK_OPTIONS = {
+  ...SCANNER_OPTIONS, theme: { type: "string" }, role: { type: "string" }, entry: { type: "string" }, "remote-entry": { type: "string" },
+};
 const PROJECT = { project: { type: "string", default: "." } };
 const INSTALL = { ...PROJECT, hosts: { type: "string" }, integration: { type: "string" }, mcp: { type: "boolean" }, "no-mcp": { type: "boolean" }, editor: { type: "string", default: "" }, mode: { type: "string", default: "" },
   profile: { type: "string", default: "" }, "dry-run": { type: "boolean", default: false },
@@ -45,7 +48,7 @@ export const SCANNER_ACTIONS = {
 
 /** Metadata states possible writes, including conditional writes; readOnly means no disk writes. */
 export const CLI_COMMANDS = [
-  { name: "init", family: "local", options: INSTALL, summary: "安装本包规则、技能及接入贡献", sideEffects: "非 --dry-run 写项目入口、manifest 和选定样式，默认配置所选客户端的 MCP", readOnly: false },
+  { name: "init", family: "local", options: { ...INSTALL, theme: { type: "string" } }, summary: "安装本包规则、技能及接入贡献", sideEffects: "非 --dry-run 写项目入口、manifest 和选定样式，默认配置所选客户端的 MCP", readOnly: false },
   { name: "update", family: "local", options: INSTALL, summary: "按本包所有权基线更新安装贡献", sideEffects: "非 --dry-run 更新入口、manifest 和接入贡献，默认同步所选客户端的 MCP，保留项目偏好和用户修改", readOnly: false },
   { name: "diff", family: "local", options: PROJECT, strict: false, summary: "比较本包安装贡献", sideEffects: NONE, readOnly: true },
   { name: "clean", family: "local", options: { ...PROJECT, "dry-run": { type: "boolean", default: false } }, strict: false, summary: "清理本包未修改的安装贡献", sideEffects: "非 --dry-run 删除本包拥有且未修改的贡献和 manifest", readOnly: false },
@@ -53,9 +56,9 @@ export const CLI_COMMANDS = [
   { name: "prompts", family: "local", options: PROJECT, strict: false, summary: "输出本包使用提示", sideEffects: NONE, readOnly: true },
   { name: "scan", family: "scanner", options: SCANNER_OPTIONS, summary: "执行 R 规则扫描", sideEffects: `${RECORDS}；--outFile 写报告`, readOnly: false },
   { name: "audit", family: "scanner", options: SCANNER_OPTIONS, summary: "扫描审计（scan 别名）", sideEffects: `${RECORDS}；--outFile 写报告；--refresh-baseline 写 .wl-baseline.json`, readOnly: false },
-  { name: "check", family: "scanner", options: SCANNER_OPTIONS, summary: "检查接入完整性（样式使用 scan）", sideEffects: RECORDS, readOnly: false },
+  { name: "check", family: "scanner", options: THEME_CHECK_OPTIONS, summary: "检查接入完整性（样式使用 scan）", sideEffects: RECORDS, readOnly: false },
   { name: "fix", family: "scanner", options: SCANNER_OPTIONS, summary: "确定性修复/只读预演", sideEffects: `${RECORDS}；非 --dry-run 写源文件并保存快照（--no-snapshot 可关闭快照）；--plan-hash 核对预演`, readOnly: false },
-  { name: "all", family: "scanner", options: SCANNER_OPTIONS, summary: "接入检查及 R 规则扫描", sideEffects: `${RECORDS}；--outFile 写报告`, readOnly: false },
+  { name: "all", family: "scanner", options: THEME_CHECK_OPTIONS, summary: "接入检查及 R 规则扫描", sideEffects: `${RECORDS}；--outFile 写报告`, readOnly: false },
   { name: "add-preset", family: "local", options: { ...PROJECT, output: { type: "string", default: "src/wl-ui/presets" }, "dry-run": { type: "boolean", default: false } }, positionals: "<name>", strict: true, summary: "生成业务列渲染预设", sideEffects: "非 --dry-run 在指定 output 路径写预设源文件", readOnly: false },
   { name: "add-vendor", family: "local", options: { family: { type: "string", default: "" }, "dry-run": { type: "boolean", default: false } }, positionals: "<tag>", strict: false, summary: "生成 vendor 扩展草稿", sideEffects: "非 --dry-run 修改本包 styles/vendors、scanner/rules、skills 与 vendor 注册信息（包目录，非业务项目）", readOnly: false },
   { name: "snapshot", family: "scanner", options: SCANNER_OPTIONS, summary: "快照查询、回退与清理", actions: SCANNER_ACTIONS.snapshot,

@@ -10,8 +10,11 @@
  *   I005 — 声明和本地组件版本与推荐组合的匹配情况
  */
 import { existsSync } from 'node:fs';
-import { inspectThemeEntries, themeDiagnosis } from "./theme-entry.mjs";
+import { THEMES, inspectThemeEntries, themeDiagnosis } from "./theme-entry.mjs";
 import { join } from 'node:path';
+import { resolveThemeRole } from "../standards/profiles-loader.mjs";
+import { inspectThemeOwnership } from "./theme-ownership.mjs";
+import { inspectThemePolicy } from "./theme-policy.mjs";
 import { checkIntegrationPeers } from "./integration-peers.mjs";
 
 
@@ -35,10 +38,25 @@ export function integrationCheckDisplay(check) {
  * @param {{explicit:boolean,profile:{id:string,stylePreset:string,runtimePreset:string}}} resolution
  * @returns {Array<{id, severity, ok, description, suggestion}>}
  */
-export function checkIntegration(projectRoot, resolution) {
-  if (resolution.profile?.mode === "audit") return checkIntegrationPeers(projectRoot, resolution.profile.peers);
+export function checkIntegration(projectRoot, resolution, options = {}) {
+  if (resolution.profile?.mode === "audit") {
+    if (options.theme !== undefined || options.role || options.entry || options.remoteEntry) throw Error("独立审计项目不使用 JH 或 Element 的主题装载检查。");
+    return checkIntegrationPeers(projectRoot, resolution.profile.peers);
+  }
+  if (options.theme !== undefined && !THEMES.includes(options.theme)) throw Error("未知主题，请选择 walsin 或 base。");
+  const role = resolveThemeRole(projectRoot, options.role);
+  if (role) return enterpriseChecks(projectRoot, role, options);
+  if (options.entry || options.remoteEntry) throw Error("自定义入口检查需要指定 --role 或 wlSkills.ui.themeRole。");
   const profile = resolution.explicit ? resolution.profile : null;
   const entries = inspectThemeEntries(projectRoot);
+  const platform = entries.native.find(n => n.installer === "installPlatformTheme");
+  if (options.theme !== undefined && !platform) return enterpriseChecks(projectRoot, entries.legacy ? "legacy" : "host", options);
+  if (platform) return enterpriseChecks(projectRoot, platform.scoped ? "scoped" : "host", options);
+  if (resolution.profile?.mode === "skin" && !resolution.agOnly && entries.legacy && !entries.native.length) {
+    // 普通老项目保持 I001–I005 与宽松的 runtime 引用判定。确认联邦双入口后才自动启用双路径核验。
+    const ownership = inspectThemeOwnership({ projectRoot, role: "legacy" });
+    if (ownership.entries.some(e => e.kind === "remote")) return enterpriseChecks(projectRoot, "legacy", options, ownership);
+  }
   const native = themeDiagnosis(entries);
   if (native) {
     const skip = { ok: true, status: "not-applicable", severity: "info", suggestion: "" };
@@ -54,7 +72,7 @@ export function checkIntegration(projectRoot, resolution) {
     id: "I001",
     severity: entries.legacy ? "info" : existsSync(join(projectRoot, "index.html")) ? "error" : "warning",
     ok: Boolean(entries.legacy),
-    description: entries.legacy ? `已在 ${entries.legacy} 中引入兼容模式设计令牌` : "未发现设计令牌入口",
+    description: entries.legacy ? `已在 ${entries.legacy} 中引入华新 walsin 兼容模式设计令牌` : "未发现设计令牌入口",
     suggestion: entries.legacy ? "" : "如果子应用继承基座，请在基座核验主题，不要重复加载。旧项目请核对样式预设是否加载令牌。独立新项目可从 @agile-team/wl-skills-ui/theme 引入并调用 installDesignSystem()。",
   }];
 
@@ -131,4 +149,39 @@ export function checkIntegration(projectRoot, resolution) {
   });
 
   return [...checks, ...checkIntegrationPeers(projectRoot)];
+}
+
+function enterpriseChecks(projectRoot, role, { entry, remoteEntry, theme: expected }, verifiedEntries) {
+  const ownership = verifiedEntries ?? inspectThemeOwnership({ projectRoot, role, entry, remoteEntry });
+  const owner = ownership.entries.find(e => e.kind === "main") ?? ownership.entries[0];
+  const inherited = role === "child" || role === "library";
+  const initial = inherited ? null : role === "legacy" && owner?.legacy.tokens ? "walsin" :
+    owner?.native.length === 1 ? owner.native[0].theme : null;
+  const label = inherited ? "继承宿主，品牌由宿主确认" : initial ? "初始主题 " + initial : "初始主题待确认";
+  if (expected !== undefined && (initial !== expected || ownership.entries.some(e => e.uncertain))) {
+    const ref = owner?.native[0];
+    ownership.findings.push({ code: "THEME_EXPECTED", severity: "error", file: ref?.entry || owner?.file || ".", line: ref?.line || 1,
+      message: "不能确认入口符合要求的 " + expected + "。当前" + label + "。",
+      suggestion: inherited ? "请在基座核对品牌，继承方只检查职责和违规写入。" : "核对入口的显式主题，并复验登录后实际显示的主题。" });
+  }
+  const policy = inspectThemePolicy({ projectRoot, role, sourceRoles: ownership.sourceRoles });
+  const diagnosed = new Set(ownership.findings.filter(f => f.severity === "error").map(f => f.file + ":" + f.line));
+  const extra = policy.findings.filter(f => !["THEME_IMPORT", "THEME_CALL"].includes(f.code) || !diagnosed.has(f.file + ":" + f.line));
+  const blockedFiles = new Set(extra.filter(f => f.code === "THEME_CALL").map(f => f.file));
+  const entryFindings = ownership.findings.filter(f => f.code !== "THEME_ENTRY_UNVERIFIED" || !blockedFiles.has(f.file));
+  const findings = [...entryFindings, ...extra]
+    .sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  const errors = findings.filter(f => f.severity === "error").length;
+  const incomplete = !policy.filesChecked || findings.some(f => /INCOMPLETE|UNVERIFIED/.test(f.code));
+  const first = findings[0];
+  const description = `主题职责 ${role} · ${label} · ${ownership.entries.length} 个入口，${policy.filesChecked} 份源码，${errors} 处阻断，${findings.length - errors} 条提示`;
+  const theme = { role, initial, expected, entries: ownership.entries, filesChecked: policy.filesChecked, findings };
+  const result = { id: "I001", theme, ok: errors === 0 && !incomplete,
+    status: errors ? "failed" : incomplete ? "unverified" : "passed",
+    severity: errors ? "error" : first || incomplete ? "warning" : "info",
+    description: description + (first ? `。首项 ${first.file}:${first.line} ${first.message}` : ""),
+    suggestion: first?.suggestion || (incomplete ? "检查项目入口与源码范围。" : "在浏览器复验登录、主题切换、菜单返回及弹层。"),
+  };
+  // 样式库可独立发布，不要求在库里安装应用级 Vue 和 Element 运行时。
+  return role === "library" ? [result] : [result, ...checkIntegrationPeers(projectRoot)];
 }

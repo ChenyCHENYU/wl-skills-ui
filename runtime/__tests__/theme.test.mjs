@@ -61,12 +61,12 @@ test("动态入口按文档隔离，避免双装载，切换失败保留原样�
   const second = installDesignSystem({ document: other });
   const style = doc.head.querySelector("style[data-wl-design-system]");
   assert.equal(style.nonce, "test");
-  assert.equal(app.theme, "base");
+  assert.equal(app.theme, "walsin");
   assert.throws(() => installDesignSystem({ document: doc }), /基座/);
   for (let i = 0; i < 30; i++) app.setTheme(i % 2 ? "walsin" : "base");
   assert.equal(doc.head.querySelectorAll("style").length, 1);
   assert.equal(doc.head.querySelector("style"), style);
-  assert.equal(other.documentElement.getAttribute("data-wl-theme"), "base");
+  assert.equal(other.documentElement.getAttribute("data-wl-theme"), "walsin");
   assert.throws(() => app.setTheme("other"), /未知主题/);
   assert.equal(doc.documentElement.getAttribute("data-wl-theme"), "walsin");
   app.dispose();
@@ -124,7 +124,7 @@ test("同文档项目隔离，非法容器不回退到全局，最后一份样�
     assert.throws(() => installDesignSystem({ document: doc, scope }), /容器/);
   }
   assert.equal(doc.head.querySelectorAll("style").length, 0);
-  const first = installDesignSystem({ scope: left });
+  const first = installDesignSystem({ scope: left, theme: "base" });
   const second = installDesignSystem({ scope: right, theme: "walsin" });
   const host = installDesignSystem({ document: doc });
   assert.throws(() => installDesignSystem({ scope: left }), /容器/);

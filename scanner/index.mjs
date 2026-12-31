@@ -28,7 +28,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve, relative } from "node:path";
 import { parseScannerInput } from "./cli-input.mjs";
-import { scannerCommands, SCANNER_OPTIONS } from "../bin/cli-catalog.mjs";
+import { scannerCommands, SCANNER_OPTIONS, cliOptions } from "../bin/cli-catalog.mjs";
 import { expandRuleSelector, selectRuleCallbacks } from "./rule-selector.mjs";
 import { getRules } from "./rules/index.mjs";
 import { generateReport } from "./report.mjs";
@@ -59,11 +59,12 @@ if (args.length > 0 && SUBCOMMANDS.has(args[0])) {
 const isAudit = subcommand === "audit";
 
 const REGISTERED_RULES = getRules().map(rule => rule.id);
-const { values, positionals } = parseScannerInput(subcommand, args, SCANNER_OPTIONS,
+const { values, positionals } = parseScannerInput(subcommand, args, ["check", "all"].includes(subcommand) ? cliOptions(subcommand) : SCANNER_OPTIONS,
   REGISTERED_RULES);
 
 if (values.help) {
   console.log(`wl-ui ${subcommand} [--project <root>] [--target <file|directory>]\n` +
+    "check/all: --role host|library|child|standalone|legacy|scoped [--entry src/main.ts] [--remote-entry src/views/app/style/index.vue]\n" +
     "scan/audit: --only R001,R006 | --skip R031-R037 | --output json|summary|compact-v2|markdown | --fail-on-error | --run-id <id>\n" +
     "fix: --dry-run | --plan-hash <hash>; snapshot: list|rollback|diff|clean; exempt: init\n" +
     "每个值选项只接受一个值；未知参数、操作和规则会在检查或写入前拒绝。");
@@ -98,6 +99,7 @@ if (!["error", "full"].includes(values["changed-fallback"])) {
   process.exit(1);
 }
 const activeProfile = profileResolution.profile;
+const themeInputs = { theme: values.theme, role: values.role, entry: values.entry, remoteEntry: values["remote-entry"] };
 const rules = selectRuleCallbacks(getRules({ profile: activeProfile.id }), values, REGISTERED_RULES);
 
 function resolveTarget(projectRoot, target) {
@@ -183,6 +185,14 @@ function recordUiFacts(facts) {
 process.once("exit", (code) => {
   if (execution && !executionEvidence) recordUiFacts({ exitCode: code, validationStatus: "unverified", checks: [], summary: { reason: "Command stopped before checks completed" } });
 });
+function readIntegration(root) {
+  try { return checkIntegration(root, profileResolution, themeInputs); }
+  catch (error) {
+    console.error("[wl-ui check] " + error.message);
+    if (values.output === "json") console.log(JSON.stringify({ ok: false, validationStatus: "unverified", error: error.message }));
+    process.exit(1);
+  }
+}
 let latestChangedInfo = null;
 
 function changedScanScope(projectRoot, targetDir) {
@@ -234,10 +244,10 @@ if (subcommand === "init") {
 安装后按部署方式二选一。基座已装载主题时，子应用直接继承。
 
 原生接入（新项目）
-   由基座在入口调用一次，默认使用 base。
+   由基座在入口调用一次，默认使用华新 walsin。
    import { installDesignSystem } from '@agile-team/wl-skills-ui/theme';
    const design = installDesignSystem();
-   需要切换时调用 design.setTheme('walsin')。固定主题也可改用 /theme/base.css。
+   需要切换时调用 design.setTheme('base')。固定主题也可改用 /theme/walsin.css。
 
 兼容接入（旧项目）
    全局 SCSS 预设自带令牌，保留现有接入时无需重复引入。
@@ -256,7 +266,7 @@ if (subcommand === "check") {
   const projectRoot = resolve(values.project);
   // 严格校验只认显式声明的 profile（--profile / .wl-ui-profile.json /
   // 安装清单）；依赖自动识别仅用于建议口径，保证升级不把存量绿灯判红。
-  const checks = checkIntegration(projectRoot, profileResolution);
+  const checks = readIntegration(projectRoot);
   const evidence = recordUiFacts(integrationFacts(checks, values["fail-on-error"] && checks.some((check) => !check.ok && check.severity === "error") ? 1 : 0));
   if (values.output === "json") {
     console.log(
@@ -290,6 +300,12 @@ if (subcommand === "check") {
     for (const c of checks) {
       const [icon] = integrationCheckDisplay(c);
       console.log(`${icon} ${c.id} — ${c.description}`);
+      if (c.theme) {
+        for (const f of c.theme.findings.slice(0, 12)) {
+          console.log(`   ${f.severity === "error" ? "阻断" : "提示"} ${f.file}:${f.line} · ${f.message} ${f.suggestion}`);
+        }
+        if (c.theme.findings.length > 12) console.log("   更多定位见 --output json 的 checks[].theme.findings。");
+      }
       if (c.suggestion) console.log(`   → ${c.suggestion}`);
     }
   }
@@ -529,7 +545,7 @@ if (subcommand === "all") {
   const projectRoot = resolve(values.project);
   const targetDir = resolveTarget(projectRoot, values.target);
   // 与 check 同口径：仅显式声明的 profile 驱动严格接入校验。
-  const integration = checkIntegration(projectRoot, profileResolution);
+  const integration = readIntegration(projectRoot);
   const exemptConfig = loadExemptConfig(
     projectRoot,
     values.exempt || undefined,

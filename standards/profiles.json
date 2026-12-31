@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "defaultTheme": "walsin",
   "description": "UI capability profiles compose vendor adapters, scanner rules, style presets, and runtime guards.",
   "profiles": [
     {

@@ -1,6 +1,7 @@
 /* 由 pnpm run sync:tokens 生成，请在 scripts/design-system 中维护。 */
 :root, :root body {
   --wl-theme-delivery: static;
+  --wl-theme-id: base;
   --wl-font-family-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", Arial, sans-serif;
   --wl-color-danger: #c23849;
   --wl-color-error: #c23849;
@@ -380,4 +381,12 @@
 /* Tooltip 内联宽度比列窄，左右均分剩余空间，保留组件的溢出测量。 */
 :root body .el-table td.el-table__cell:not(.is-left, .is-right, .el-table__expanded-cell) > .cell.el-tooltip {
   margin-inline: auto;
+}
+/* 只桥接默认密度，保留 small、large 和业务内联尺寸。 */
+:root body .el-table--default :is(.el-table__header-wrapper, .el-table__fixed-header-wrapper) th {
+  height: var(--wl-table-header-height, 36px);
+  font-size: var(--wl-font-size-body, 14px);
+}
+:root body .el-table--default .el-table__row {
+  height: var(--wl-table-row-height, 36px);
 }

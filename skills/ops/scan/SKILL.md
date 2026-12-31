@@ -15,7 +15,7 @@ npx wl-ui all --project . --outFile report.md
 # 仅风格扫描
 npx wl-ui scan --target src
 
-# 仅接入完整性检查（I001~I004）
+# 静态接入检查（I001~I005）
 npx wl-ui check --project .
 
 # JSON 格式输出（方便程序处理）
@@ -52,16 +52,17 @@ npx wl-ui scan --target src --changed --base origin/main --output compact-v2 --l
 
 ## 报告格式说明
 
-`summary` 只返回计数、规则分布和下一步；`compact-v2` 将公共规则字段放入一次性的
-`ruleCatalog`，问题项为 `[line, rule, description]` 并支持分页；`compact` v1 保留兼容，
-`json` 保留完整字段，`markdown` 面向人工评审。
+`summary` 返回计数、规则分布和下一步。`compact-v2` 把共用字段放入 `ruleCatalog`。
+问题项前三个字段为 `[line, rule, description]`。如单条问题的等级、建议或分类有区别，
+第四个字段提供该条的 `severity`、`suggestion` 或 `category` 覆盖值。
+`compact` v1 保留兼容，`json` 保留完整字段，`markdown` 面向人工评审。
 
 ```
 一、接入完整性仪表盘
   ✅ I001 — tokens.css 已在 index.html 引入
   ✅ I002 — 全局 SCSS 已引入 wl-skills-ui 样式
   ✅ I003 — runtime 已被引用
-  ✅ I004 — peerDependencies 版本满足要求
+  ◷ I004 — peer 依赖已声明，尚未确认本地安装
 
 二、风格扫描摘要
   扫描文件数：43  总问题数：127

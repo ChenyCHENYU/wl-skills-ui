@@ -1,0 +1,28 @@
+@mixin horizontal-thumb {
+  scrollbar-width: thin;
+  scrollbar-color: var(--el-text-color-disabled, #a8abb2) transparent;
+
+  @supports selector(::-webkit-scrollbar) {
+    // Chromium uses the pseudo-elements only when both standard values are auto.
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+
+    &::-webkit-scrollbar:horizontal {
+      height: var(--wl-ui-scrollbar-size, 8px);
+    }
+
+    &::-webkit-scrollbar-track:horizontal {
+      background: transparent;
+    }
+
+    &::-webkit-scrollbar-thumb:horizontal {
+      border-radius: var(--el-border-radius-round, 20px);
+      background: var(--el-text-color-disabled, #a8abb2);
+    }
+
+    &::-webkit-scrollbar-thumb:horizontal:hover,
+    &::-webkit-scrollbar-thumb:horizontal:active {
+      background: var(--el-color-primary, #002a8f);
+    }
+  }
+}

@@ -13,6 +13,74 @@
   <a href="https://element-plus.org/"><img src="https://img.shields.io/badge/Vue-3.2%2B%20%7C%20Element%20Plus%202.2%2B-7053A7.svg" alt="Vue / Element Plus" /></a>
 </p>
 
+## 一套设计体系，两种交付路径
+
+平台能改时，由基座装载主题，组件读取设计变量。平台暂时不能改时，业务子应用沿用兼容皮肤。**两条路径共用包内设计令牌，同一页面只选一种。** 业务工程无需维护客户色板或复制一套样式。
+
+过去，子应用各自加载皮肤，登录后平台还可能重写颜色。主题换一次，样式表、组件覆盖、运行时保护和检查规则都要逐项核对。现在由包统一生成样式、映射及保护值，检查器会指出重复装载、未知主题和旧锁冲突。
+
+| 你的工程 | 接入位置 | 推荐做法 |
+| --- | --- | --- |
+| 普通独立应用 | 应用入口一次 | 直接使用标准 `base`，单独使用 AG Grid 也适用 |
+| 华新 JH 项目 | 已有 JH 平台依赖或 Kit 绑定 `wl-jh` | 常规初始化沿用华新兼容入口。已由基座控主题时只接入检查 |
+| 可改造的平台和自研组件库 | 基座入口与组件源头 | 基座选固定样式或动态装载器，组件消费 `--wl-*` |
+| 基座已统一装载的子应用 | 继承当前文档 | 只接入检查能力，避免再写全局样式 |
+| 同页并行的两个原生项目 | 各自已挂载的容器 | 用 `scope` 区分品牌，弹层挂回各自容器 |
+| 暂时不能改平台的华新项目 | 保留历史入口 | 沿用 JH、Base、AG Grid 等兼容适配，升级不强制换肤 |
+| Robot_Admin | 原项目主题服务 | 仅使用适用的审计规则，不注入华新主题 |
+
+### 从整页到控件，先确定哪些可以变
+
+| 位置 | 企业可定制 | 跨品牌保持一致 |
+| --- | --- | --- |
+| 整页与基座 | 主色、功能色、字体、背景、分隔与阴影 | 同一文档只设一个全局入口，子应用继承 |
+| 页面分区 | 面板圆角、查询区间距、工具栏间距 | 导航、查询、操作、列表、分页的职责与顺序 |
+| 控件与表格 | 表单字号与高度、树行高、表头及行高、分页尺寸 | 所有列表头和数据居中，包含金额、状态、序号和选择框 |
+| 反馈与状态 | 悬浮、选中、禁用和遮罩等视觉值 | 操作状态可辨识，切换主题不清空选择和查询条件 |
+
+主题源由包维护者管理。基座只选择已发布的主题，业务工程不复制变量。各项目可以锁定各自版本，升级时对照生成差异和页面样例。查看[定制、并行使用和验收步骤](docs/design-system.md)。
+
+### 主题对比示例
+
+![采购订单，标准原生主题](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-base.png)
+
+| 华新 · 基座原生装载 | 华新 · 子应用兼容 |
+| --- | --- |
+| [![华新原生](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-walsin.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-walsin.png) | [![华新兼容](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-legacy.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-legacy.png) |
+
+以上为 Vue 与 Element Plus 浏览器实拍，使用合成采购订单。[查看大图、验收尺寸、企业定制示例和迁移步骤](docs/design-system.md)。源码仓执行 `npm run preview:themes` 后打开 `/theme.html`，可切换风格、查询、翻页或打开详情。访问 `/parallel.html` 可同时操作两个 Vue 项目，核对独立换肤、分组表头、固定选择列和弹层。
+
+**定制企业风格**　设计维护者在包源码中运行 `npm run theme:preview -- /path/to/brand.json`，只提交与标准主题不同的值。命令会生成可离线操作的 Vue 页面和差异清单，供确认效果，业务工程不落草稿。
+
+### 新项目快速开始
+
+```sh
+pnpm add @agile-team/wl-skills-ui
+pnpm exec wl-ui init --skills-only
+```
+
+只需要固定主题时，在组件库样式之后引入一份 CSS。平台已有入口的子应用跳过此步。
+
+```ts
+import '@agile-team/wl-skills-ui/theme/base.css'
+```
+
+基座需要动态切换时，使用下面的入口替代上面的主题 CSS。
+
+```ts
+import { installDesignSystem } from '@agile-team/wl-skills-ui/theme'
+
+const theme = installDesignSystem() // 默认标准主题
+// 用户在平台选择华新风格时执行 theme.setTheme('walsin')
+// 基座卸载时执行 theme.dispose()
+```
+
+单独安装依赖不会改页面。普通新工程运行 `wl-ui init` 会尝试在根 `index.html` 加载标准主题。选择 `native-element` 或仅安装 AG Grid 不会切到华新。未指定 UI 预设时，JH 平台依赖或 Kit 的 `wl-jh` 标识会选择华新兼容路径。已有主题的项目保留原入口。
+
+基座集中装载时，子应用用 `--skills-only`。基座要使用华新原生主题，可引入 `@agile-team/wl-skills-ui/theme/walsin.css` 或使用 `installDesignSystem({ theme: 'walsin' })`，两种方式选一。接入后在基座运行 `pnpm exec wl-ui check --project . --fail-on-error`，再验证登录、菜单返回及弹窗。
+
+> **升级注意**　历史路径 `design/tokens/base.css` 保留华新视觉。新增的 `theme/base.css` 是标准主题。已有项目无需改名，也不要同时加载两个入口。
+
 ## 解决什么问题
 
 | 场景 | 提供的能力 | 你能看到的结果 |
@@ -22,7 +90,7 @@
 | UI 问题反复出现 | 源码扫描、增量检查、规则解释 | 文件、行号、规则、建议和问题数量 |
 | 重复机械调整成本高 | 确定性修复、计划哈希、快照与复扫 | 确认可修复项后执行脚本，保留前后差异 |
 
-适用于**已接入的 PC Vue 3 + Element Plus 管理端**。UniApp、小程序、App/PDA、移动 H5 不套用本包规则。工具独立可用；工程目录与接口约定由 Kit 管，Git 钩子和 CI 门禁由 Gate 编排。
+适用于**已接入的 PC Vue 3 管理端**。Element Plus 项目支持样式和运行时预设，Robot_Admin 使用独立的静态审计。UniApp、小程序、App/PDA、移动 H5 不套用本包规则。工程目录与接口约定由 Kit 管，Git 钩子和 CI 门禁由 Gate 编排。
 
 **确认技能是否生效：**
 
@@ -33,21 +101,38 @@
 
 `doctor-host` 的 `discoveryCoverage` 会并列展示当前项目五包的安装版本、原生入口候选、需复核项与缺失入口。候选表示元数据可解析；本地修改、执行器版本、宿主加载和真实执行分别核验，未接入的兄弟包不会自动安装。
 
-同时使用多个宿主时，在项目 `wlSkills.hosts` 或安装命令 `--hosts codex,claude,zcode` 中明确选择实际宿主；模型名不参与目录选择。五包各保留一个任务网关，具体 Skill 按需读取，不复制整套技能到每个编辑器。Qoder 使用 `.qoder/skills` 原生目录；Trae 当前仅核实规则引导和手动导入，不把 `.agents` 文件存在当作原生发现成功。
+Codex、[Gemini CLI](https://geminicli.com/docs/cli/skills/)、ZCode、Copilot 和 Cursor 可共用 `.agents/skills` 的本包入口，换模型无需增加文件。Claude Code 按需启用原生入口。用 `wl-ui doctor-host --host gemini --json` 检查静态配置，在已审阅并信任的工程内再用 `/skills list` 核对实际发现。
 
 四个 MCP 服务会先显示简短中文调用回执，保留实际 `runId`、工具名与执行/验证状态；部分验证会说明未完成原因。机器调用方优先读取 `structuredContent`，兼容 JSON 保留在后续文本块，不再固定对 `content[0].text` 做 `JSON.parse`。仅工具返回、计划建立、检查通过分别展示；没有关联检查记录时明确说明。
 
 ZCode 用户请使用 `--host zcode`，打开实际项目，在 Settings → Skills 刷新并核对启用；仍未出现时用新会话验证。ZCode 不会递归发现所有子项目，也不会合并子项目 AGENTS；不要为显示五包而复制同名入口。每包说明应把具体用途放在前 250 字符，超 1024 字符会被丢弃。显式选择和自然语言自动选择共用技能清单，自动选择还受元数据预算、当前 Agent 的工具开关与任务匹配影响。[官方技能说明](https://zcode.z.ai/en/docs/skill)
 
-## 三步接入
+## 独立样式评审，无需在项目安装 npm 依赖
 
-以下命令在**实际业务项目根目录**执行。Node.js 22+ 用于工具；项目仍使用自己的 Vue 和 Element Plus。
+把待检查的页面、样式和说明放入个人工作目录，用 AI 编辑器打开它。 电脑需要 Node.js 22+。以下命令按 npm 的全局路径安装一次，后续可重复使用。
+
+```bash
+npm install -g @agile-team/wl-skills-ui
+wl-ui workspace --hosts codex
+```
+
+打开命令返回的目录，在新会话发送 `$wl-skills-ui 检查日期选择器的单日历和范围面板是否存在右侧留白。`。按实际项目选择 `--profile native-element` 或 `--profile legacy-jh-element`。静态扫描后仍需在真实页面验证弹层交互。
+
+默认目录为 `~/WL/wl-skills-ui`，可用 `--dir` 指定专用空目录。按实际编辑器选 `--hosts codex,gemini` 等。工作目录关联本机安装，工具移动后用 `workspace --refresh` 更新。命令行的 `workspace task "需求"` 只建立任务和提示下一步，`workspace status 任务号` 查回执。多个包协作可指定同一个专用目录和任务号。
+
+**选择 AI 工具**　接入或更新时可加 `--hosts workbuddy`、`--hosts trae`，或用 `--hosts generic` 只生成通用入口。切换只作用于本包。项目统一偏好保存在 `wlSkills.hosts`，单包差异保存在 `wlSkills.packages.ui`。没有 package.json 时读取 `.wl-skills/config.json`。 TRAE 需在项目中启用 MCP，WorkBuddy 和通用入口按提示手动添加服务。旧配置关闭 MCP 时，先用 `workspace sync --project <项目路径> --mcp` 预览，确认命令保留单包明确关闭的选择。
+
+已有工程可先用 `wl-ui workspace sync --project <项目路径>` 预览已接入包的配置差异。确认后会执行可恢复包的本地 update，同步受管入口。仅对信任的工程和本地执行器使用确认参数。配置就绪后仍需在编辑器中实际调用验证。
+
+## 存量项目沿用原有预设
+
+以下是旧版样式和运行时预设的接入方式，工具需要 Node.js 22+。旧 Profile 名中的 Native 描述工程组件与布局，仍带有历史主题保护。已经选用上方基座主题的工程跳过旧样式与运行时接入。
 
 ### 1. 安装并选对模式
 
 ```bash
 pnpm add @agile-team/wl-skills-ui
-pnpm exec wl-ui init --project . --profile native-element
+pnpm exec wl-ui init --project . --profile native-element --skills-only
 ```
 
 | 模式 | Profile | 适用项目 |
@@ -56,14 +141,19 @@ pnpm exec wl-ui init --project . --profile native-element
 | Native：叠加现有封装与 AG Grid | `native-jh-ag` | 使用 Base / jh / C 封装，保留原生运行时能力 |
 | Skin：保留存量结构，接入皮肤与保护 | `legacy-jh-element` | 老项目封装，使用 Element 表格 |
 | Skin：保留存量结构，启用 AG Grid 适配 | `legacy-jh-ag` | 明确使用 AG Grid 的老项目 |
+| Audit：沿用项目主题和组件 | `robot-admin` | 核对配色、操作按钮、表单模型、表格参数、弹窗显隐和响应式栅格 |
 
-`init` 默认使用 compact 接入，只安装所选宿主的短入口，规范与技能正文保留在 npm 包内，MCP 使用 `--mcp` 按需启用。记录所选 Profile；不自动改写项目已有 SCSS 和 runtime import。下面以 `native-element` 为例。
+**Robot_Admin** 在本项目接入 UI 后可用 `wlSkills.ui.profile` 绑定 `robot-admin`。未指定 UI 预设时可沿用 Kit 同名标识，也能根据 Naive UI 与 Robot_Admin 组件的联合依赖识别。单独安装共享表单库无法确定预设。用 `bun run wl-ui rules list --project .` 查看适用规则，用 `bun run wl-ui scan --target src/views --parser sfc` 定位需核对的代码。此预设保留原组件及运行时，所有发现均由开发者复核。[审计范围和人工验收](skills/projects/robot-admin/SKILL.md)。
+
+临时比较时可在 `wl-ui task` 指定 `--profile`。同一项目的 CLI 和 MCP 用同一个 `runId` 继续检查，会沿用任务预设。任务记录的 `profileSource` 标出选择来源，单次选择不会写入项目默认值。切换预设后请重新建立任务。已接入项目中运行 `wl-ui rules list` 会按项目预设列出规则。
+
+`init` 默认使用 compact，为所选客户端写入短入口和 MCP 配置。规范与技能正文保留在 npm 包内。已有 SCSS 和 runtime import 保持不变。下面以 `native-element` 为例。
 
 ### 安装目录与宿主配置
 
 `npx` 临时执行 init 只生成入口，不代替本项目依赖安装。使用前先安装本包的明确版本并保留 lockfile；缺少本地依赖时入口与 CLI 会提示未就绪，不自动下载 latest。
 
-首次安装默认共用 `.agents/skills/wl-skills-ui/SKILL.md` 和 `AGENTS.md` 的本包短区块，不根据已有 `.cursor`、`.kiro` 等目录推测宿主。默认不生成叶技能副本、旧 Windsurf 规则或 MCP 配置。
+首次安装未指定客户端时使用 Codex，生成共享的 `.agents/skills/wl-skills-ui/SKILL.md`、`AGENTS.md` 本包短区块和 `.codex/config.toml` 中的本包服务。不会为未选的客户端生成配置，默认不复制具体技能。只用 Gemini CLI 可直接执行 `pnpm exec wl-ui init --hosts gemini`。
 
 ```json
 {
@@ -71,30 +161,36 @@ pnpm exec wl-ui init --project . --profile native-element
     "schemaVersion": 1,
     "integration": "compact",
     "hosts": ["codex", "zcode", "kilo"],
-    "mcp": false
+    "ui": { "profile": "native-element" }
   }
 }
 ```
 
-在项目 `package.json` 合并上述字段；没有 `package.json` 时使用 `.wl-skills/config.json`。三个宿主共用一份发现入口。配置优先级为 `--hosts` > `--editor` 兼容参数 > 项目配置 > 上次安装选择 > 通用默认 Codex 入口；目录存在不构成选择或宿主已加载的证据。
+将示例合并到项目 `package.json`。`wlSkills.ui.profile` 可选，填上表中的一个预设。项目未声明 `wlSkills` 时，也可在 `.wl-skills/config.json` 根层填写 `ui.profile`。与旧 `.wl-ui-profile.json` 或命令参数冲突时会停止并提示，请统一配置后用 `pnpm exec wl-ui profiles --project .` 核对。
+
+三个宿主共用一份发现入口。配置优先级为 `--hosts` > `--editor` 兼容参数 > 项目配置 > 上次安装选择 > 通用默认 Codex 入口；目录存在不构成选择或宿主已加载的证据。
 
 ```bash
 pnpm exec wl-ui update --hosts codex,zcode,kilo --integration compact --dry-run
 pnpm exec wl-ui update --hosts codex,zcode,kilo --integration compact
-pnpm exec wl-ui update --mcp       # 按需合并本包 MCP；--no-mcp 关闭本包贡献
+pnpm exec wl-ui doctor
 ```
 
 安装清单与新任务回执统一在 `.wl-skills/state/ui/manifest.json`、`.wl-skills/state/ui/runs/`。旧清单可读取并迁移；更新只退休清单证明属于本包且未修改的贡献，保留项目指令、其他包区块、用户规则与 MCP 节点。整个安装计划失败时恢复文件与配置。`clean` 不删除项目的统一配置和历史执行证据。
 
-`--mcp` 使用选中宿主的原生项目配置：Codex 为 `.codex/config.toml`，ZCode 为 `.zcode/config.json`（已有有效 `.agents/mcp.json` 回退配置会复用），Kilo 复用唯一现有配置，Copilot 复用 `.mcp.json` 或已有 `.vscode/mcp.json`；其他已验证宿主使用对应目录。没有已验证项目契约的宿主给出手动接入诊断。配置使用本地脚本绝对路径与 `WL_PROJECT_ROOT`，从其他工作目录启动仍指向本项目，不自动下载依赖。
+MCP 默认跟随 `hosts`，增加客户端后运行 `update` 即可同步接入。旧项目已保存 `"mcp": false` 时，执行一次 `pnpm exec wl-ui update --mcp` 恢复。用 `--no-mcp` 可关闭自动配置。`--skills-only` 跳过样式接入，后续 `update` 沿用这个选择。需要独立接入主题时重新执行 `wl-ui init`。
 
-未显式选择宿主且没有项目配置或历史选择时，默认 `codex`。共用的 `.agents/skills` 可供兼容宿主发现技能；需要 ZCode MCP 时明确使用 `--hosts zcode --mcp`，技能目录兼容不代表已经生成该宿主的 MCP 配置。
+多个客户端中只给 Gemini CLI 配置 MCP 时，将 `"gemini"` 加入 `hosts`，并设置 `"mcpHosts": ["gemini"]`。空数组不添加服务。Gemini CLI 复用共享技能目录，服务配置位于 `.gemini/settings.json`。安装器不改变用户的项目授权与工具审批。
+
+ZCode 使用 `.zcode/config.json`，已有有效 `.agents/mcp.json` 回退配置会复用。Kilo 复用唯一现有配置，Copilot 复用 `.mcp.json` 或已有 `.vscode/mcp.json`。需要手动接入的客户端会给出诊断。配置使用本地脚本绝对路径与 `WL_PROJECT_ROOT`，从其他目录启动仍指向本项目。
 
 `doctor` 读取真实配置内容，区分缺失、禁用、启动参数不同和依赖缺失，连接仍须宿主实测。切换宿主、`update --no-mcp` 或 `clean` 仅移除本包未修改节点；同名外来服务、用户注释和修改保留，`--force` 不接管它们。旧 `.mcp.json` 节点归属迁入清单的 `managedMcp`，共享原生文件不按整文件删除；更新和清理出现写入失败会回滚配置、入口与清单。
 
 确需旧式叶技能输出时，显式使用 `--integration expanded --hosts <宿主>`；`all` 仅在显式选择时生效，不作为默认安装。规则、模板与适配源继续随独立 npm 包发布，无需另装公共运行时包。
 
-### 2. 接入样式和运行时
+### 2. 核对已有的历史样式和运行时
+
+以下示例仅供已保留 `design/tokens/base.css` 的存量项目核对。已有入口无需重复添加。新项目使用前面的原生装载方式。
 
 ```scss
 // 项目全局样式入口，在项目基础样式之后引入
@@ -115,7 +211,7 @@ pnpm exec wl-ui check --project . --fail-on-error
 pnpm exec wl-ui scan --target src --output summary
 ```
 
-`check` 验证样式、运行时等接入项；`scan` 返回实际文件数、问题数量和规则分布。启动业务项目，打开列表、表单与弹窗确认实际效果；静态扫描不能代替浏览器验收。
+`check` 验证样式和运行时接入情况，`scan` 返回实际文件数、问题数量和规则分布。已有 Playwright 测试可用同一 runId 验证[返回列表后筛选、页码、选中行和布局是否恢复](docs/visual-regression.md#跨页返回与状态恢复)，以及[提交锁与表格回填](docs/visual-regression.md#提交锁与表格回填)，在 `status` 回查。
 
 ## 一个场景：列表页调整后如何闭环
 

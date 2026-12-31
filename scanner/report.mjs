@@ -13,11 +13,14 @@
  *   附录：豁免配置 & 快照说明
  */
 import { listRules } from "../standards/rules-loader.mjs";
+import { integrationCheckDisplay, integrationCheckStatus } from "./integration.mjs";
 
 const SEVERITY_LABEL = {
   error: "🔴 高危",
   warning: "🟡 中危",
   info: "🔵 低危",
+  review: "🟣 需核对",
+  suggestion: "建议",
 };
 
 const CATEGORY_LABEL = {
@@ -113,19 +116,15 @@ function moduleOf(filePath) {
 function buildIntegrationSection(integration) {
   if (!integration || integration.length === 0) return [];
   const lines = ["## 一、接入完整性仪表盘", ""];
-  const okCount = integration.filter((c) => c.ok).length;
-  lines.push(`**通过：${okCount} / ${integration.length}**`);
+  const okCount = integration.filter((check) => integrationCheckStatus(check) === "passed").length;
+  const pending = integration.filter((check) => integrationCheckStatus(check) === "unverified").length;
+  lines.push(`**通过：${okCount} / ${integration.length}**${pending ? ` · 待验证：${pending}` : ""}`);
   lines.push("");
   lines.push("| 编号 | 检查项 | 结果 | 说明 |");
   lines.push("|------|--------|------|------|");
   for (const c of integration) {
-    const icon = c.ok
-      ? "✅ 通过"
-      : c.severity === "error"
-        ? "❌ 未通过"
-        : "⚠️ 警告";
-    const note = c.ok ? "—" : c.suggestion || "";
-    lines.push(`| ${c.id} | ${c.description} | ${icon} | ${note} |`);
+    const [icon, status] = integrationCheckDisplay(c);
+    lines.push(`| ${c.id} | ${c.description} | ${icon} ${status} | ${c.suggestion || "—"} |`);
   }
   lines.push("");
   return lines;
@@ -153,6 +152,8 @@ function buildOverviewSection(issues, fileCount, extras) {
     lines.push(
       `| 增量范围 | **${extras.changed.fallback ? "full fallback" : `${extras.changed.files} changed files`}** |`,
     );
+    const impact = extras.changed.layoutImpact;
+    if (impact) lines.push(`| R046 样式影响 | 已定位 ${impact.componentCount} 个组件，${impact.pageCount} 个引用页面，${impact.unresolvedCount} 个样式的范围待确认 |`);
   }
   lines.push(
     `| 实际检查文件数 | **${scannedFiles}**（豁免 ${extras.exemptFileCount || 0}） |`,
@@ -160,19 +161,22 @@ function buildOverviewSection(issues, fileCount, extras) {
   lines.push(`| 涉及问题的文件数 | **${affectedFiles.size}** |`);
   lines.push(`| 涉及问题的目录数 | **${affectedDirs.size}** |`);
   lines.push(
-    `| 发现问题总数 | **${summary.total}**（🔴 ${summary.bySeverity.error} / 🟡 ${summary.bySeverity.warning} / 🔵 ${summary.bySeverity.info}） |`,
+    `| 扫描发现总数 | **${summary.total}**（🔴 ${summary.bySeverity.error} / 🟡 ${summary.bySeverity.warning} / 🔵 ${summary.bySeverity.info} / 待核对 ${summary.bySeverity.review} / 建议 ${summary.bySeverity.suggestion}） |`,
   );
   lines.push(
     `| 无已报告问题文件占比 | **${coverageRate}**（${cleanFiles} / ${scannedFiles}；不代表全部规范覆盖） |`,
   );
   lines.push(`| 分类数 | **${Object.keys(summary.byCategory).length}** |`);
   if (extras.parsing) {
+    const unresolved = extras.parsing.unresolvedStyles;
+    if (unresolved) lines.push("| 外部样式待核验 | " + unresolved.count + " 处，确认路径或构建别名后复查。" +
+      unresolved.samples.join("、").replaceAll("|", "\\|").replaceAll("\n", " ") + " |");
     const used = Object.entries(extras.parsing.used || {})
       .filter(([, count]) => count > 0)
       .map(([parser, count]) => `${parser} ${count}`)
       .join(" / ");
     lines.push(
-      `| SFC 解析 | **${extras.parsing.requested}**（${used || "无文件"}） |`,
+      `| 源码检查 | **${extras.parsing.requested}**（${used || "无文件"}） |`,
     );
   }
   lines.push("");
@@ -260,12 +264,12 @@ function buildDirFileSection(issues) {
     );
     lines.push(`### 📁 ${mod}（${fileCount} 个文件，${issueCount} 个问题）`);
     lines.push("");
-    lines.push("| 文件 | 问题数 | 高危 | 中危 | 低危 | 主要规则 |");
-    lines.push("|------|--------|------|------|------|----------|");
+    lines.push("| 文件 | 发现 | 高危 | 中危 | 低危 | 待核对 | 建议 | 主要规则 |");
+    lines.push("|------|------|------|------|------|--------|------|----------|");
 
     for (const [file, fileIssues] of Object.entries(files).sort()) {
       const shortFile = file.split("/").pop();
-      const sevCounts = { error: 0, warning: 0, info: 0 };
+      const sevCounts = { error: 0, warning: 0, info: 0, review: 0, suggestion: 0 };
       const ruleSet = new Set();
       for (const fi of fileIssues) {
         sevCounts[fi.severity]++;
@@ -273,7 +277,7 @@ function buildDirFileSection(issues) {
       }
       const topRules = [...ruleSet].slice(0, 3).join(", ");
       lines.push(
-        `| \`${shortFile}\` | ${fileIssues.length} | ${sevCounts.error} | ${sevCounts.warning} | ${sevCounts.info} | ${topRules} |`,
+        `| \`${shortFile}\` | ${fileIssues.length} | ${sevCounts.error} | ${sevCounts.warning} | ${sevCounts.info} | ${sevCounts.review} | ${sevCounts.suggestion} | ${topRules} |`,
       );
     }
     lines.push("");
@@ -286,12 +290,12 @@ function buildDetailSection(issues) {
     return [
       "## 七、问题明细",
       "",
-      "✅ **所有风格检查项均已通过，无需修复。**",
+      "当前范围未报告问题，请结合扫描文件数及待验证项判断。",
       "",
     ];
   }
   const lines = ["## 七、问题明细", ""];
-  for (const sev of ["error", "warning", "info"]) {
+  for (const sev of Object.keys(SEVERITY_LABEL)) {
     const group = issues.filter((i) => i.severity === sev);
     if (group.length === 0) continue;
     lines.push(`### ${SEVERITY_LABEL[sev]}（${group.length} 项）`);
@@ -321,7 +325,7 @@ function buildCoverageSection(extras) {
     lines.push("| 类型 | 命中 |");
     lines.push("|------|------|");
     lines.push(
-      `| Element Plus | ${(coverage.element || []).map((v) => `\`${v}\``).join(", ") || "—"} |`,
+      ...(coverage.element?.length ? [`| Element Plus | ${coverage.element.map((v) => `\`${v}\``).join(", ")} |`] : []),
     );
     lines.push(
       `| Vendor 封装 | ${(coverage.vendors || []).map((v) => `\`${v}\``).join(", ") || "—"} |`,
@@ -394,6 +398,24 @@ function buildFooter() {
 
 /* ── 主入口 ──────────────────────────────────────────────────────────── */
 
+export function compactIssueDetails(issues, display = (text) => text || "") {
+  const ruleCatalog = {};
+  const issuesByFile = {};
+  for (const item of issues) {
+    const { severity, category = "" } = item;
+    const suggestion = display(item.suggestion);
+    const defaults = ruleCatalog[item.rule] ||= [severity, suggestion, category];
+    const row = [item.line, item.rule, display(item.description)];
+    const override = {};
+    if (severity !== defaults[0]) override.severity = severity;
+    if (suggestion !== defaults[1]) override.suggestion = suggestion;
+    if (category !== defaults[2]) override.category = category;
+    if (Object.keys(override).length) row.push(override);
+    (issuesByFile[item.file] ||= []).push(row);
+  }
+  return { ruleCatalog, issuesByFile };
+}
+
 export function generateReport(
   issues,
   fileCount,
@@ -436,20 +458,7 @@ export function generateReport(
       : 0;
     const pageIssues = issues.slice(cursor, cursor + limit);
     const nextCursor = cursor + pageIssues.length;
-    const ruleCatalog = {};
-    const issuesByFile = {};
-    for (const item of pageIssues) {
-      ruleCatalog[item.rule] ||= [
-        item.severity,
-        item.suggestion || "",
-        item.category || "",
-      ];
-      (issuesByFile[item.file] ||= []).push([
-        item.line,
-        item.rule,
-        item.description,
-      ]);
-    }
+    const details = compactIssueDetails(pageIssues);
     const coverage = extras.coverage || {};
     const recommendations = extras.recommendations || {};
     return JSON.stringify({
@@ -471,8 +480,7 @@ export function generateReport(
         returned: pageIssues.length,
         nextCursor: nextCursor < issues.length ? String(nextCursor) : null,
       },
-      ruleCatalog,
-      issuesByFile,
+      ...details,
       skills: coverage.recommendedSkills || [],
       next: recommendations.nextActions || [],
       changed: extras.changed || null,
@@ -540,6 +548,7 @@ export function generateReport(
         recommendedSkills: extras.coverage?.recommendedSkills || [],
         recommendations: extras.recommendations || null,
         parsing: extras.parsing || null,
+        changed: extras.changed || null,
         issues,
       },
       null,

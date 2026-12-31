@@ -1,0 +1,56 @@
+/* Element Plus 的局部变量作用域。兼容层的 DOM 补偿与品牌强制锁不进入此入口。 */
+:root body .el-tree {
+  --el-tree-node-content-height: var(--wl-tree-height);
+  --el-tree-node-hover-bg-color: var(--wl-color-primary-light-9);
+}
+:root body .el-tree .el-tree-node__content {
+  min-height: var(--wl-tree-height);
+  border-radius: var(--wl-tree-radius);
+}
+:root body .el-pagination {
+  --el-pagination-button-width: var(--wl-pagination-height);
+  --el-pagination-button-height: var(--wl-pagination-height);
+  --el-pagination-button-font-size: var(--wl-pagination-font-size);
+}
+:root body .el-form {
+  --el-component-size: var(--wl-form-height);
+  --el-font-size-base: var(--wl-form-font-size);
+}
+:root body .el-form .el-form-item {
+  margin-bottom: var(--wl-form-gap);
+  --el-form-label-font-size: var(--wl-form-font-size);
+}
+:root body .el-form .el-form-item.is-error {
+  margin-bottom: max(var(--wl-form-gap), 18px);
+}
+:root body .el-form .el-form-item__label {
+  padding-inline-end: var(--wl-form-label-gap);
+}
+:root body .el-form :is(.el-input, .el-select, .el-date-editor) {
+  --el-input-height: var(--wl-form-height);
+  --el-input-font-size: var(--wl-form-font-size);
+}
+:root body .el-form .el-select__wrapper {
+  min-height: var(--wl-form-height);
+  font-size: var(--wl-form-font-size);
+}
+:root body .el-dialog {
+  --el-dialog-border-radius: var(--wl-panel-radius);
+}
+:root body .el-card {
+  --el-card-border-radius: var(--wl-panel-radius);
+}
+:root body .el-table {
+  --el-table-header-bg-color: var(--wl-fill-color-lighter);
+  --el-table-header-text-color: var(--wl-text-primary);
+  --el-table-text-color: var(--wl-text-regular);
+  --el-table-row-hover-bg-color: var(--wl-color-primary-light-9);
+}
+/* defineColumns 的居中桥接。仅适用于已标记的表格列，不改变其他组件内的布局。 */
+:root body :is(.ag-header-cell, .ag-header-group-cell).wl-ui-table-header-align--center
+  :is(.ag-header-cell-label, .ag-header-group-cell-label),
+:root body .ag-cell.wl-ui-table-cell-align--center,
+:root body .ag-cell.wl-ui-table-cell-align--center :is(.ag-cell-wrapper, .ag-cell-value) {
+  text-align: center;
+  justify-content: center;
+}

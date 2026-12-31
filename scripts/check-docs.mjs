@@ -71,7 +71,11 @@ function walk(dir) {
 
 for (const file of walk(root)) {
   const rel = relative(root, file).replace(/\\/g, "/");
-  const content = readFileSync(file, "utf8");
+  const text = readFileSync(file, "utf8");
+  // 旧包名只允许出现在检测迁移来源的常量中，禁止作为接入建议再次出现。
+  const content = rel === "scanner/theme-entry.mjs"
+    ? text.replace('export const OLD_PACKAGE = "@agile-team/wk-skills-ui";', "")
+    : text;
   for (const { pattern, message } of forbiddenPatterns) {
     if (pattern.test(content)) errors.push(`${rel}: ${message}`);
   }
@@ -337,6 +341,13 @@ const profileIds = new Set();
 for (const profile of listProfiles()) {
   if (profileIds.has(profile.id)) errors.push(`profiles.json: 重复 profile ${profile.id}`);
   profileIds.add(profile.id);
+  if (profile.mode === "audit") {
+    if (profile.stylePreset || profile.runtimePreset || !profile.skills?.length || !profile.peers?.length ||
+        !profile.skills.every(id => existsSync(join(root, "skills", id, "SKILL.md")))) {
+      errors.push(`profiles.json: 静态预设 ${profile.id} 应声明有效的技能、依赖且不加载样式或运行时`);
+    }
+    continue;
+  }
   const stylePath = join(root, `${profile.stylePreset}.scss`);
   const runtimePath = join(
     root,

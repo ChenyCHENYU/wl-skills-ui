@@ -11,6 +11,15 @@ const form = ref({
 
 const topPaneHeight = ref(220);
 const selectedDate = ref<Date | null>(null);
+const selectedRange = ref<[Date, Date] | null>([new Date(2026, 10, 11, 8), new Date(2026, 10, 17, 17)]);
+const singlePickerTypes = ["date", "datetime", "week", "month", "year"] as const;
+const rangePickers = [
+  { id: "date-range", type: "daterange" },
+  { id: "date-time-range", type: "datetimerange" },
+  { id: "month-range", type: "monthrange" },
+  { id: "date-range-shortcuts", type: "daterange" },
+] as const;
+const dateShortcuts = [{ text: "本月", value: [new Date(2026, 10, 1), new Date(2026, 10, 30)] }];
 
 const rows = [
   { id: 1, customer: "江苏武进不锈股份有限公司", grade: "热轧" },
@@ -168,6 +177,19 @@ function rowClassName({ row }: { row: { id: number } }) {
         placeholder="请选择日期"
         style="width: 100%"
       />
+      <div v-for="type in singlePickerTypes" :key="type" :data-testid="`single-${type}`">
+        <ElDatePicker :type="type" placeholder="选择" size="small" />
+      </div>
+      <div v-for="picker in rangePickers" :key="picker.id" :data-testid="picker.id">
+        <ElDatePicker
+          v-model="selectedRange"
+          :type="picker.type"
+          :shortcuts="picker.id === 'date-range-shortcuts' ? dateShortcuts : []"
+          start-placeholder="开始"
+          end-placeholder="结束"
+          size="small"
+        />
+      </div>
     </section>
 
     <section class="visual-section" data-testid="split-section">

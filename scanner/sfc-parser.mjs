@@ -19,6 +19,7 @@ function parseAttributes(openingTag) {
   const lang = openingTag.match(/\blang\s*=\s*["']([^"']+)["']/i)?.[1] || null;
   return {
     lang,
+    src: openingTag.match(/\ssrc\s*=\s*["']([^"']+)["']/i)?.[1] || null,
     scoped: /\sscoped(?:\s|=|>|\/)/i.test(openingTag),
     setup: /\ssetup(?:\s|=|>|\/)/i.test(openingTag),
   };
@@ -52,9 +53,10 @@ function findBlockEnd(source, name, contentStart) {
 
 function parseFast(source) {
   const blocks = { template: null, styles: [], scripts: [] };
-  const opening = /<(template|style|script)\b[^>]*>/gi;
+  const opening = /<!--[\s\S]*?-->|<(template|style|script)\b[^>]*>/gi;
   let match;
   while ((match = opening.exec(source)) !== null) {
+    if (!match[1]) continue;
     const name = match[1].toLowerCase();
     const end = findBlockEnd(source, name, opening.lastIndex);
     if (!end) continue;
@@ -112,14 +114,18 @@ function resolveCompiler(projectRoot) {
 function fromCompilerBlock(source, block) {
   if (!block) return null;
   const offset = block.loc?.start?.offset ?? source.indexOf(block.content);
-  return {
+  const parsed = {
     text: block.content,
     offset: Math.max(0, offset),
     lineOffset: lineOffsetAt(source, Math.max(0, offset)),
     lang: block.lang || null,
+    src: block.src || null,
     scoped: Boolean(block.scoped),
     setup: Boolean(block.setup),
   };
+  // 复用 compiler-sfc 已解析的节点。保持报告和缓存的序列化结果不包含语法树。
+  if (block.ast) Object.defineProperty(parsed, "ast", { value: block.ast });
+  return parsed;
 }
 
 function parseWithCompiler(source, filename, resolvedCompiler) {

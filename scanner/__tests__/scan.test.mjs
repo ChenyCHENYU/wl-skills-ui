@@ -10,10 +10,13 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getRules } from "../rules/index.mjs";
+import { scanProject } from "../engine.mjs";
+import { decideTask, scanFacts } from "../../bin/task-integration.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(__dirname, "fixtures");
@@ -114,6 +117,93 @@ describe("R042 选择器分支边界", () => {
       0,
     );
     assert.equal(issues.length, 0);
+  });
+
+  it("函数尺寸区分全宽下界、条件回退和明确上限，不改写用户样式", () => {
+    const risk = (value, property = "width", selector = ".el-date-picker") => {
+      const issues = rule.checkStyle(`${selector} {\n${property}: ${value}; }`, "picker.scss", 0);
+      for (const item of issues) {
+        assert.equal(item.line, 2);
+        assert.equal(item.fixable, false);
+        assert.equal(item.manualReview, item.severity === "review");
+      }
+      return issues[0]?.severity;
+    };
+    for (const value of ["max(100%, 100vw)", "max(var(--panel), 100dvw) !important", "calc(100vw - 0px)",
+      "min(100vw, 100%)", "clamp(100vw, 75%, 760px)", "calc(max(320px, 100vw))"]) {
+      assert.equal(risk(value), "error", value);
+    }
+    for (const value of ["var(--panel-w, 100vw)", "var(--panel-w, max(100%, 100vw))", "var(--panel-w)",
+      "max(var(--panel, 100vw), 450px)", "calc(100vw - 20px)", "min(100vw, var(--cap))"]) {
+      assert.equal(risk(value), "review", value);
+    }
+    for (const value of ["auto", "fit-content", "min(100vw, 760px)", "min(40rem, max(100%, 100vw))",
+      "clamp(20rem, 100%, 40rem)"]) assert.equal(risk(value), undefined, value);
+    assert.equal(risk("max(100%, 100vw)", "width", ".el-date-editor"), undefined);
+    assert.equal(risk("max(100%, 100vw)", "inline-size", ".el-date-range-picker"), "error");
+    assert.equal(risk("max(320px, 100svh)", "block-size", ".el-month-range-picker"), "error");
+    assert.equal(risk("max(100%, 100vw)", "width", ".el-picker__popper .el-date-picker"), "review");
+    assert.equal(risk("max(100%, 100vw)", "max-width"), undefined);
+    assert.equal(risk("min(".repeat(1000) + "100vw" + ")".repeat(1000)), "review");
+  });
+
+  it("日期选择器自带弹窗归表单，独立弹窗仍需分开确认", () => {
+    const route = task => decideTask({ task, profile: "native-element" });
+    for (const task of ["修复日期范围和单日历弹窗右侧留白", "检查日期选择器的弹窗和双日历弹窗右侧空白", "检查日历弹窗", "日期范围弹窗不显示"]) {
+      const result = route(task);
+      assert.deepEqual(result.selectedSkills, ["element/el-form"]);
+      assert.ok(result.requiredRules.includes("R042"));
+    }
+    assert.equal(route("检查日期选择器弹窗，同时修复另一个弹窗").status, "ambiguous");
+    assert.equal(route("检查弹窗和单日历").status, "ambiguous");
+    assert.deepEqual(route("检查订单弹窗").selectedSkills, ["element/el-dialog"]);
+  });
+
+  it("读取真实 CSS/SCSS 声明，并区分输入与嵌套单/双日历弹层", (t) => {
+    const project = mkdtempSync(join(tmpdir(), "wl-picker-style-"));
+    t.after(() => rmSync(project, { recursive: true, force: true }));
+    mkdirSync(join(project, "src"));
+    writeFileSync(join(project, "src", "input.css"), `
+/* .el-date-picker { width: 100vw; } */
+.el-date-editor:not(.el-date-picker) { width: 100%; }
+.el-date-picker .el-date-table { width: 100%; }
+[title=".el-date-picker"] { width: 100%; }
+.el-picker__popper > :is(.el-date-picker, .el-date-range-picker) { width: min-content; }
+`);
+    writeFileSync(join(project, "src", "legacy.scss"), `
+// .el-date-picker { width: 100vw; }
+.legacy-host {
+  @media (min-width: 800px) {
+    :is(.el-date-picker, .el-date-range-picker) {
+      inline-size: 100dvw !important;
+    }
+  }
+  .el-month-range-picker { min-width: 640px; }
+  .el-picker__popper > .el-date-picker { width: 100%; }
+}
+`);
+    writeFileSync(join(project, "src", "page.vue"), '<template><div /></template>');
+    const report = scanProject({ project, profile: "legacy-jh-ag", target: "src", only: "R042,R045", parser: "fast" });
+    assert.deepEqual(report.issues.map(({ file, line, severity }) => [file, line, severity]), [
+      ["src/legacy.scss", 6, "error"],
+      ["src/legacy.scss", 9, "review"],
+      ["src/legacy.scss", 10, "review"],
+    ]);
+    assert.equal(report.parsing.used.style, 2);
+    assert.equal(report.ruleExecutions.find(({ id }) => id === "R042").calls, 2);
+    assert.equal(report.ruleExecutions.find(({ id }) => id === "R045").calls, 1);
+    const clean = scanProject({ project, target: "src/input.css", only: "R042" });
+    assert.equal(scanFacts(clean).validationStatus, "passed");
+    assert.equal(scanFacts(clean).checks.find(({ id }) => id === "sfc-parse").status, "not-applicable");
+    const noStyle = scanProject({ project, target: "src/page.vue", only: "R042" });
+    assert.equal(scanFacts(noStyle).validationStatus, "unverified");
+    assert.equal(scanFacts(noStyle).checks.find(({ id }) => id === "R042").status, "skipped");
+  });
+
+  it("准确匹配实际用户反馈到 R042", () => {
+    const decision = decideTask({ task: "日期选择器弹出后右侧大片空白，单日历和双日历都要修", target: "src/assets/element.scss" });
+    assert.deepEqual(decision.selectedSkills, ["element/el-form"]);
+    assert.ok(decision.requiredRules.includes("R042"));
   });
 });
 

@@ -1,38 +1,15 @@
 /** scanner/rules/table.mjs — 表格相关规则：R001 R002 R003 R014 R021 R022 R039 */
 import { lineOf, issue, findTags } from "./_shared.mjs";
+import { checkColumns, checkScriptColumns } from "./column-centering.mjs";
 
 export const tableRules = [
-  // R001: el-table-column 缺少 align="center"
   {
     id: "R001",
     category: "table",
     severity: "error",
-    name: 'el-table-column 缺少 align="center"',
-    check(template, file, lineOffset) {
-      const issues = [];
-      const hasCenter = (t) =>
-        /(?::?align)\s*=\s*["'](?:center|'center'|"center")["']/.test(t) ||
-        /align\s*=\s*["']center["']/.test(t);
-      const hasLeft = (t) => /align\s*=\s*["']left["']/.test(t);
-      for (const tag of findTags(template, "el-table-column")) {
-        if (!hasCenter(tag.text)) {
-          issues.push(
-            issue(
-              file,
-              lineOf(template, tag.index, lineOffset),
-              "R001",
-              "table",
-              "error",
-              hasLeft(tag.text)
-                ? '有 align="left"，应改为 align="center"'
-                : '缺少 align="center"',
-              '添加 align="center"；selection列同时加 header-align="center"、width=55，index列width=60',
-            ),
-          );
-        }
-      }
-      return issues;
-    },
+    name: "表格数据单元格统一居中",
+    check: (template, file, offset) => checkColumns(template, file, offset, "R001"),
+    checkScript: (script, file, offset) => checkScriptColumns(script, file, offset, "R001"),
   },
 
   // R039: 原生 el-table 普通数据列必须支持超长省略与悬停完整提示
@@ -62,7 +39,7 @@ export const tableRules = [
             "table",
             "warning",
             "普通数据列缺少超长省略与悬停完整内容提示",
-            "添加 show-overflow-tooltip；BaseTable/AG Grid 优先使用 defineColumns()，并在项目启动入口安装 runtime/auto 包级兜底",
+            "为当前列添加 show-overflow-tooltip，并验证超长文本可悬停查看",
           ),
         );
       }
@@ -122,33 +99,13 @@ export const tableRules = [
     },
   },
 
-  // R014: selection 列缺少 header-align="center"
   {
     id: "R014",
     category: "table",
     severity: "warning",
-    name: 'selection 列缺少 header-align="center"',
-    check(template, file, lineOffset) {
-      const issues = [];
-      for (const tag of findTags(template, "el-table-column")) {
-        if (
-          tag.text.includes('type="selection"') &&
-          !tag.text.includes("header-align=")
-        )
-          issues.push(
-            issue(
-              file,
-              lineOf(template, tag.index, lineOffset),
-              "R014",
-              "table",
-              "warning",
-              'selection 列缺少 header-align="center"，会导致表头复选框不居中',
-              '添加 header-align="center"',
-            ),
-          );
-      }
-      return issues;
-    },
+    name: "表头与数据单元格统一居中",
+    check: (template, file, offset) => checkColumns(template, file, offset, "R014"),
+    checkScript: (script, file, offset) => checkScriptColumns(script, file, offset, "R014"),
   },
 
   // R021: BaseTable 必须使用 AGGrid 渲染模式

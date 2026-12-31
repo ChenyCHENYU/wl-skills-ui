@@ -4,5 +4,6 @@
  */
 export * from "./types";
 export * from "./alignment";
+export * from "./column-widths";
 export * from "./renderers";
 export * from "./registry";

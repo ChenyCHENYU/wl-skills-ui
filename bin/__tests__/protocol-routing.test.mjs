@@ -24,23 +24,23 @@ function tempRoot() {
   return root;
 }
 
-function routeInstalled(projectRoot, task) {
+function routeInstalled(projectRoot, task, profile) {
   const input = path.join(projectRoot, "route-request.json");
-  fs.writeFileSync(input, JSON.stringify({ operation: "route", projectRoot, task }));
+  fs.writeFileSync(input, JSON.stringify({ operation: "route", projectRoot, task, ...(profile ? { profile } : {}) }));
   const installedCli = path.join(projectRoot, "node_modules/@agile-team/wl-skills-ui/bin/wl-ui.js");
   const called = spawnSync(process.execPath, [installedCli, "protocol", "request", "--input-file", input, "--json"], { cwd: projectRoot, encoding: "utf8", timeout: 30000 });
   assert.equal(called.status, 0, called.error?.message || called.stderr || called.stdout);
   return JSON.parse(called.stdout);
 }
 
-function routeAt(projectRoot, task) {
+function routeAt(projectRoot, task, profile) {
   if (!fs.existsSync(path.join(projectRoot, "package.json"))) fs.writeFileSync(path.join(projectRoot, "package.json"), JSON.stringify({ devDependencies: { "@agile-team/wl-skills-ui": "*" } }));
-  return protocol.request({ operation: "route", projectRoot, task }, runOperation);
+  return protocol.request({ operation: "route", projectRoot, task, ...(profile ? { profile } : {}) }, runOperation);
 }
 
 before(() => {
   const packDir = tempRoot();
-  const pack = spawnSync("npm", ["pack", "--pack-destination", packDir, "--ignore-scripts"], { cwd: PKG_ROOT, encoding: "utf8", timeout: 180000 });
+  const pack = spawnSync("npm", ["pack", "--pack-destination", packDir, "--cache", path.join(packDir, "npm-cache"), "--ignore-scripts"], { cwd: PKG_ROOT, encoding: "utf8", timeout: 180000 });
   assert.equal(pack.status, 0, pack.stderr);
   state.tarball = path.join(packDir, pack.stdout.trim().split("\n").pop());
   state.installedRoot = tempRoot();
@@ -57,11 +57,22 @@ before(() => {
 }, 600000);
 
 for (const item of cases) {
+  // 供应商能力须在支持对应适配器的预设中验收。并保留默认项目的反例。
+  const profile = item.skill?.startsWith("vendors/") ? "legacy-jh-ag" : undefined;
+  if (profile) test(`已安装原生项目：「${item.task}」不可借用供应商规则`, () => {
+    const envelope = routeInstalled(state.installedRoot, item.task);
+    assert.equal(envelope.ok, true);
+    const result = envelope.result.decision || envelope.result;
+    assert.equal(result.status, "gap");
+    assert.equal(result.action.checksAllowed, false);
+    assert.deepEqual(result.selectedSkills, []);
+    assert.deepEqual(result.requiredRules, []);
+  });
   const expectedBare = item.skill ? "gap" : item.status;
   const expectedInstalled = item.installedStatus || (item.skill ? "matched" : item.status);
 
   test(`已声明接入但未初始化：「${item.task}」→ ${expectedBare}${item.skill ? ` + ${item.skill}` : ""}`, () => {
-    const envelope = routeAt(tempRoot(), item.task);
+    const envelope = routeAt(tempRoot(), item.task, profile);
     assert.equal(envelope.ok, true);
     const decision = envelope.result.decision || envelope.result;
     assert.equal(decision.status, expectedBare);
@@ -70,7 +81,7 @@ for (const item of cases) {
   });
 
   test(`已安装（真实打包产物）：「${item.task}」→ ${expectedInstalled}${item.skill ? ` + ${item.skill}` : ""}`, () => {
-    const envelope = routeInstalled(state.installedRoot, item.task);
+    const envelope = routeInstalled(state.installedRoot, item.task, profile);
     assert.equal(envelope.ok, true);
     const decision = envelope.result.decision || envelope.result;
     assert.equal(decision.status, expectedInstalled);

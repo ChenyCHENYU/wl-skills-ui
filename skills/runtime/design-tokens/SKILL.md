@@ -1,7 +1,7 @@
 ---
 description: |
   设计 Token 使用规范 Skill — 确保颜色、间距、字体全部通过 CSS 变量引用，
-  不使用任何硬编码 hex 值。包含 Token 速查表、扫描规则 R016/R017/R018 详细说明。
+  排查深色主题切换后按钮或文字看不清等配色问题。包含 Token 速查表及 R016/R017/R018。
 applyTo: "**/*.{vue,scss,css}"
 ---
 
@@ -9,11 +9,14 @@ applyTo: "**/*.{vue,scss,css}"
 
 ## 核心原则
 
-**任何 hex 颜色值在业务代码中都是禁止的**，必须使用 `--el-color-*` CSS 变量。
+1. 主题装载任务用 `wl-ui check` 或 `wl_ui_check` 核对 I001，再用同一 runId 扫描相关 Vue 或样式文件。JS / TS 入口由接入检查核对，不单独作样式扫描目标。基座已装载时，子应用继承；历史工程保留现有兼容路径。不要叠加两种样式或自行在项目创建客户色表。
+2. 原生主题从包内 `dist/theme-ids.json` 核对 ID，按目标语义查 `dist/themes/<id>.json`。优先引用 `--wl-color-primary`、`--wl-text-primary`、`--wl-form-height` 等变量。旧组件继续使用现有 `--el-*` 和 `--wk-*`。不得把下面的华新示例当作所有客户的取值。
+3. 新项目默认 `base`。动态切换复用同一实例。同页异品牌使用独立 scope，弹层挂回所属容器。不能证明归属时不要跨项目批量替换颜色。样式切换后仍须遵守表头和数据居中要求。发现未知 ID、重复入口或危险与错误同色时，列出位置和原因，先核对语义，不猜测替换。
+4. 返回实际入口文件、装载路径、主题 ID、命中的规则和待验证项。修复后同一 runId 复扫。检查登录、路由返回、浮层和切换后的实际样式，静态命中不代表浏览器已经应用主题。
 
 ---
 
-## Token 速查表
+## 华新兼容入口速查表
 
 ### 品牌色
 
@@ -65,19 +68,25 @@ applyTo: "**/*.{vue,scss,css}"
 
 /* R018: script 中 ECharts 等配置 */
 - color: '#4368ff'
-+ color: 'var(--el-color-primary)'  /* 或使用 CHART_COLORS.primary */
++ color: CHART_COLORS.primary  /* Canvas 需要解析后的实际颜色值 */
 ```
 
 ---
+
+## 主题切换后按钮文字看不清
+
+先对照明暗主题下按钮的文字、背景和透明度，找出覆盖它们的样式、继承来源和变量。检查正常、悬停、聚焦、禁用状态。优先使用项目现有的前景与背景语义变量，避免只修深色主题却让浅色不可读。
+
+R016、R017、R018 能定位已知硬编码颜色。没有命中时，仍须在浏览器实测切换前后的最终颜色和可读性。缺少浏览器证据时明确注明“主题对比度待验证”。只描述现象或仅要求解释时，不自动写入。
 
 ## 扫描与自动修复
 
 ```bash
 # 检测 hex 颜色违规
-npx wl-ui scan --target src --outFile color-report.md
+npx wl-ui scan --target src --only R016,R017,R018 --output summary --run-id <runId>
 
-# 自动修复（仅修已知 Token 的 hex，不修 ECharts 等特殊场景）
-npx wl-ui fix --target src
+# 仅预览已有映射的颜色替换，脚本配色需单独核对
+npx wl-ui fix --target src --only R016,R017 --dry-run --run-id <runId>
 ```
 
 ## 已覆盖的 hex 映射

@@ -32,11 +32,59 @@ html
   max-height: calc(100vh - 16px) !important;
 }
 
-// 面板内部在窄屏下允许横向滚动，而不是把 popper 撑出视口或改造成全屏。
+// 日期面板按内容收敛，保留组件提供的最小尺寸、内边距和快捷项侧栏。
+// 网格占满所属内容区，避免旧皮肤固定网格宽度在右侧留下空白。
+html body .el-picker__popper:not(.wl-ui-picker-geometry-off)
+  > .el-picker-panel:is(.el-date-picker, .el-date-range-picker) {
+  width: min-content !important;
+
+  .el-picker-panel__content :is(.el-date-table, .el-month-table, .el-year-table) {
+    box-sizing: border-box;
+    width: 100% !important;
+    margin-inline: 0 !important;
+  }
+
+  // 旧版月、年表格在 min-content 计算时不会计入四个 60px 选择项。
+  .el-picker-panel__content :is(.el-month-table, .el-year-table) {
+    min-width: 240px;
+  }
+}
+
+// 两个日历共享一条布局链，时间栏占满两列。由网格的最小内容尺寸
+// 参与外框计量，避免 table-cell 或 float 各自计算列宽。
+html body .el-picker__popper:not(.wl-ui-picker-geometry-off)
+  > .el-picker-panel.el-date-range-picker .el-picker-panel__body {
+  display: grid;
+  width: min-content;
+  grid-template-columns: repeat(2, minmax(min-content, 1fr));
+
+  &::after {
+    display: none;
+  }
+
+  > .el-date-range-picker__time-header {
+    grid-column: 1 / -1;
+  }
+
+  > .el-date-range-picker__content {
+    width: auto !important;
+  }
+}
+
+// 时间编辑器在日历右半边，内嵌时间面板朝左展开以保留完整操作区。
+html body .el-picker__popper:not(.wl-ui-picker-geometry-off) {
+  > .el-date-picker .el-date-picker__editor-wrap:last-child .el-time-panel,
+  > .el-date-range-picker .el-date-range-picker__editors-wrap.is-right .el-time-panel {
+    left: auto;
+    right: 0;
+  }
+}
+
+// 窄屏时面板内可横滚，日历继续使用组件的最小尺寸。
 html
   body
   .el-picker__popper:not(.wl-ui-picker-geometry-off)
-  > :where(.el-date-range-picker, .el-month-range-picker, .el-time-range-picker) {
+  > :where(.el-date-picker, .el-date-range-picker, .el-month-range-picker, .el-time-range-picker) {
   overflow-x: auto !important;
   overflow-y: hidden !important;
 }

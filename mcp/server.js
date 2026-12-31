@@ -3,14 +3,16 @@ import { createRequire } from "node:module";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { buildKitBridge, recommendFlows } from "../scanner/coverage.mjs";
 import { scanProject, expandRuleRange } from "../scanner/engine.mjs";
-import { generateReport } from "../scanner/report.mjs";
+import { compactIssueDetails, generateReport } from "../scanner/report.mjs";
 import { checkIntegration } from "../scanner/integration.mjs";
-import { runFix } from "../scanner/fix.mjs";
-import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
-import { core, runTaskAction, beginUiCheck, finishUiCheck, scanFacts, integrationFacts } from "../bin/task-integration.mjs";
+import { describeFixPreview, runFix } from "../scanner/fix.mjs";
+import { getProfile, ruleEnabledForProfile, ruleForProfile } from "../standards/profiles-loader.mjs";
+import { core, runTaskAction, beginUiCheck, finishUiCheck, fixPreviewFacts, scanFacts, integrationFacts, resolveCheckProfile } from "../bin/task-integration.mjs";
 
 import { MCP_TOOLS as TOOLS, publicMcpTools } from "./catalog.mjs";
+import { taskSummary } from "./task-summary.mjs";
 
 const require = createRequire(import.meta.url);
 const PKG = require("../package.json");
@@ -121,6 +123,11 @@ async function detectSkin(args = {}) {
     return { ok: false, reason: `未找到 ${pkgPath}` };
   }
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  const { profile } = executionContext.getStore().resolution;
+  if (profile.mode === "audit") return {
+    ok: true, project: pkg.name, profile: profile.id, vendors: [], summary: "no-applicable-vendor",
+    fixSnippet: {}, recommendedScss: [], nextActions: [profile.description],
+  };
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const loader = await import("../skills/_meta/_compat/loader.mjs");
   const vendors = loader.listCompatVendors();
@@ -179,47 +186,42 @@ function runScanner(command, args = {}) {
     checkedInteger(args.limit, 20, 1, 500, "limit");
     checkedInteger(args.maxBytes, 12000, 4096, 65536, "maxBytes");
   }
+  const { resolution } = executionContext.getStore();
   if (command === "check") {
-    const resolution = resolveProjectProfile({
-      projectRoot: root,
-      profile: args.profile,
-      mode: args.mode,
-    });
-    const checks = checkIntegration(root, resolution.profile);
+    const checks = checkIntegration(root, resolution);
     const evidence = scannerEvidence(integrationFacts(checks));
     return {
       code: 0,
       text: JSON.stringify({
         schema: "wl-ui-check.v1",
         project: root,
-        profile: { id: resolution.profile.id, source: resolution.source },
+        runtimeLoadVerified: false,
+        profile: { id: resolution.profile.id, source: resolution.source, explicit: resolution.explicit },
         checks,
         ...evidence,
       }),
     };
   }
   if (command === "fix") {
-    const resolution = resolveProjectProfile({
-      projectRoot: root,
-      profile: args.profile,
-      mode: args.mode,
-    });
+    const target = projectPath(root, args.target || "src", "target");
+    const scan = scanProject({ projectRoot: root, target, profile: resolution.profile.id, only: args.only, skip: args.skip });
     const result = runFix({
-      target: projectPath(root, args.target || "src", "target"),
+      target,
       projectRoot: root,
       dryRun: true,
       profile: resolution.profile.id,
       only: args.only ? expandRuleRange(args.only) : undefined,
       skip: args.skip ? expandRuleRange(args.skip) : undefined,
     });
-    const evidence = scannerEvidence({ exitCode: 0, validationStatus: "unverified", checks: [{ id: "fix-plan", status: "passed", reason: "Actual dry-run plan; no code applied or verified" }], summary: { dryRun: true } });
-    return { code: 0, text: JSON.stringify({ ...result, ...evidence }) };
+    const preview = describeFixPreview(result, scan);
+    const evidence = scannerEvidence(fixPreviewFacts(preview, scan));
+    return { code: 0, text: JSON.stringify({ ...result, ...evidence, preview }) };
   }
   const result = scanProject({
     projectRoot: root,
     target: projectPath(root, args.target || "src", "target"),
     mode: args.mode,
-    profile: args.profile,
+    profile: resolution.profile.id,
     layer: args.layer,
     vendor: args.vendor,
     exempt: args.exempt ? projectPath(root, args.exempt, "exempt") : undefined,
@@ -237,7 +239,7 @@ function runScanner(command, args = {}) {
       coverage: result.coverage,
       parsing: result.parsing,
       recommendations: result.recommendations,
-      profile: { id: result.profile.id, source: result.profileSource },
+      profile: { id: result.profile.id, source: resolution.source },
       changed: result.changed,
       limit: args.limit,
       cursor: args.cursor,
@@ -263,24 +265,19 @@ function renderScanSnapshot(snapshot, args, output) {
     let parsed = { ...summary };
     let detailsTruncated = false;
     if (output === "compact-v2") {
-      const ruleCatalog = {};
-      const issuesByFile = {};
       const shorten = (text) => {
         const chars = Array.from(String(text || ""));
         if (chars.length <= 300) return text || "";
         detailsTruncated = true;
         return `${chars.slice(0, 300).join("")}…[truncated]`;
       };
-      for (const issue of issues.slice(snapshot.offset, snapshot.offset + returned)) {
-        ruleCatalog[issue.rule] ||= [issue.severity, shorten(issue.suggestion), issue.category || ""];
-        (issuesByFile[issue.file] ||= []).push([issue.line, issue.rule, shorten(issue.description)]);
-      }
+      const details = compactIssueDetails(issues.slice(snapshot.offset, snapshot.offset + returned), shorten);
       const nextOffset = snapshot.offset + returned;
       if (returned === 0 && nextOffset < issues.length) detailsTruncated = true;
       parsed = { ...parsed, schema: "wl-ui-scan.compact.v2",
         summary: { files: summary.summary.files, total: summary.summary.total, ...summary.summary.bySeverity },
         page: { cursor: snapshot.offset, limit, returned, nextCursor: returned > 0 && nextOffset < issues.length ? String(nextOffset) : null },
-        ruleCatalog, issuesByFile, next: summary.next.actions };
+        ...details, next: summary.next.actions };
     }
     const next = output === "summary" ? snapshot.offset : snapshot.offset + returned;
     parsed.displayOnly = true;
@@ -311,7 +308,8 @@ function routeIntent(args = {}) {
   const permitted = decision.ready === true && decision.action?.checksAllowed === true;
   const flowBySkill = { "ops/fix": "legacy-skin-align", "ops/migrate": "progressive-migrate", "runtime/migration": "progressive-migrate", "runtime/design-tokens": "progressive-migrate" };
   const componentBySkill = { "element/el-table": "el-table", "element/el-form": "el-form", "element/el-dialog": "el-dialog", "element/el-tag": "el-tag" };
-  const flow = permitted ? skills.map((skill) => flowBySkill[skill]).find(Boolean) || "full-audit" : decision.action?.mode === "explain" ? "explain" : decision.status;
+  const audit = getProfile(decision.profile)?.mode === "audit";
+  const flow = permitted ? (audit ? "scan" : skills.map((skill) => flowBySkill[skill]).find(Boolean) || "full-audit") : decision.action?.mode === "explain" ? "explain" : decision.status;
   return {
     intent: flow,
     matchedComponents: skills.map((skill) => componentBySkill[skill]).filter(Boolean),
@@ -321,33 +319,9 @@ function routeIntent(args = {}) {
     shouldUseKit: false,
     status: decision.status, ready: decision.ready, action: decision.action, profile: decision.profile, scope: decision.scope,
     requiredChecks: decision.requiredChecks, requiredFiles: decision.requiredFiles, notice: decision.notice,
-    nextActions: permitted ? ["使用同一 runId 执行本次允许的检查；扫描后按真实结果决定是否预演修复"]
+    nextActions: permitted ? [audit ? "用同一 runId 检查项目组件和主题，另行验证真实交互" : "使用同一 runId 执行本次允许的检查；扫描后按真实结果决定是否预演修复"]
       : [decision.action?.checksAllowed === false ? "本次仅解释或计划；不要自动扫描或修复" : "先解决本次 notice 中的范围、前置条件或任务缺口"],
     compatibility: "wl_ui_route_intent projects wl_ui_route; it does not maintain a separate intent or authorization model",
-  };
-}
-
-function hasKitBridgeNeed(rules, coverage) {
-  return (
-    rules.has("R013") ||
-    rules.has("R021") ||
-    rules.has("R022") ||
-    (coverage.layouts || []).length > 0 ||
-    (coverage.businessScenarios || []).some((item) =>
-      ["query-table", "tree-table", "dialog-form"].includes(item),
-    )
-  );
-}
-
-function buildKitBridge(needed) {
-  return {
-    needed,
-    reason: needed
-      ? "扫描结果涉及页面结构、BaseTable 或操作列规范，建议视觉统一后桥接 wl-skills-kit。"
-      : "当前由 wl-skills-ui 负责样式绝对管控即可，不强制桥接 wl-skills-kit。",
-    commands: needed
-      ? ["wl-skills validate-page <page>", "wl-skills doctor-ui <project>"]
-      : [],
   };
 }
 
@@ -357,9 +331,10 @@ function issuesFromScan(parsed) {
   return Object.entries(parsed.issuesByFile || {}).flatMap(([file, items]) =>
     items.map((item) => {
       if (compactV2) {
-        const [line, rule, description] = item;
+        const [line, rule, description, override] = item;
         const [severity, suggestion, category] = parsed.ruleCatalog?.[rule] || [];
-        return { file, line, rule, severity, description, suggestion, category };
+        return { file, line, rule, description, severity: override?.severity ?? severity,
+          suggestion: override?.suggestion ?? suggestion, category: override?.category ?? category };
       }
       const [line, rule, severity, description, suggestion] = item;
       return { file, line, rule, severity, description, suggestion };
@@ -377,13 +352,13 @@ function coverageFromScan(parsed) {
   };
 }
 
-function addIssueRecommendations(issues, total, recommendedFlows, nextActions) {
+function addIssueRecommendations(profile, total, recommendedFlows, nextActions) {
   if (total === 0) {
     recommendedFlows.add("full-audit");
     nextActions.add("当前扫描未发现规则问题，建议保留周期性 full-audit");
     return;
   }
-  recommendedFlows.add("legacy-skin-align");
+  recommendedFlows.add(profile?.startsWith?.("native-") ? "full-audit" : "legacy-skin-align");
   nextActions.add(
     "先用 skin/native 样式层完成视觉统一，再判断是否需要代码级修复",
   );
@@ -402,6 +377,13 @@ function recommendFromScan(args = {}) {
   const parsed = JSON.parse(String(args.scanJson || "{}"));
   const issues = issuesFromScan(parsed);
   const coverage = coverageFromScan(parsed);
+  const profile = getProfile(parsed.profile?.id || parsed.profile) || executionContext.getStore().resolution.profile;
+  if (profile?.mode === "audit") return {
+    ...recommendFlows({ issues, coverage, profile }),
+    recommendedSkills: profile.skills,
+    recommendedTools: ["wl_ui_scan"],
+    componentCoverage: coverage,
+  };
   const rules = new Set([
     ...issues.map((issue) => issue.rule),
     ...Object.keys(parsed.summary?.byRule || {}),
@@ -420,14 +402,13 @@ function recommendFromScan(args = {}) {
   );
 
   addIssueRecommendations(
-    issues,
+    parsed.profile?.id || parsed.profile,
     Number(parsed.summary?.total ?? issues.length),
     recommendedFlows,
     nextActions,
   );
   addCategoryRecommendations(categories, recommendedFlows, nextActions);
 
-  const shouldUseKit = hasKitBridgeNeed(rules, coverage);
   return {
     recommendedFlows: [...recommendedFlows].sort(),
     recommendedSkills:
@@ -437,7 +418,7 @@ function recommendFromScan(args = {}) {
       Number(parsed.summary?.total ?? issues.length) > 0
         ? ["wl_ui_scan", "wl_ui_fix_dry_run"]
         : ["wl_ui_scan"],
-    kitBridge: buildKitBridge(shouldUseKit),
+    kitBridge: buildKitBridge(rules, coverage),
     nextActions: [...nextActions].sort(),
   };
 }
@@ -454,6 +435,7 @@ async function dispatchContractTool(id, name, args) {
         mode: args.mode || "native",
         parser: args.parser || "auto",
         projectRoot: root,
+        profile: executionContext.getStore().resolution.profile.id,
         scenario: args.scenario || undefined,
       },
     );
@@ -522,14 +504,37 @@ async function dispatchTool(id, name, args) {
     const root = projectRoot(args);
     if (tool.taskAction) {
       const result = runTaskAction(tool.taskAction, { ...args, projectRoot: root });
+      if (result.historyOnly) return sendResult(id, { content: [], structuredContent: result });
+      if (tool.taskAction !== "doctor-host" && args.detail !== "full") {
+        const summary = taskSummary(result, args.project, tool.taskAction);
+        const brief = [
+          !summary.notice.nextActions.some(action => action.code === "align-runtime" && action.message?.startsWith(summary.reason)) && summary.reason,
+          summary.requiredFiles?.length && "参考文件 " + summary.requiredFiles.join("、"),
+          ...summary.tools.filter(t => t.inspectedFileCount !== undefined).slice(-2).map(t =>
+            t.tool + " 实扫 " + t.inspectedFileCount + " 个文件，留存 " + t.retainedFileCount + " 份文件证据"),
+          ...summary.problems.slice(0, 2).map(item => item.id + " " + item.reason),
+          summary.browserReview?.message,
+          ...summary.notice.nextActions.map(action => action.message),
+          summary.eventId && `本条证据用 wl_ui_status 传原 runId 和 eventId=${summary.eventId} 查看。`,
+          summary.response.full?.reuseInput && `完整判定用 ${name} 传原参数和 detail="full" 复核。`,
+        ].filter(Boolean).join("\n");
+        return sendResult(id, { content: brief ? [{ type: "text", text: brief }] : [], structuredContent: summary });
+      }
       return sendResult(id, { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result });
     }
     if (name === "wl_ui_scan" && args.resultCursor !== undefined) return dispatchToolBody(id, name, args);
-    const target = args.target || args.path;
+    const target = args.target || args.path || (["wl_ui_scan", "wl_ui_fix_dry_run"].includes(name) ? "src" : undefined);
     const targets = target ? [relative(root, projectPath(root, target, "target")) || "."] : name === "wl_ui_check" ? ["."] : [];
     for (const key of ["exempt", "library"]) if (args[key]) projectPath(root, args[key], key);
     if (!tool.effects.records) return dispatchToolBody(id, name, args);
-    const execution = beginUiCheck(root, targets, name, args.runId);
+    const withProfile = !["wl_ui_contract_match", "wl_ui_contract_validate", "wl_ui_drift"].includes(name);
+    const resolution = withProfile && resolveCheckProfile({
+      projectRoot: root, profile: args.profile, mode: name === "wl_ui_contract_extract" ? undefined : args.mode, runId: args.runId,
+    });
+    executionContext.getStore().resolution = resolution;
+    const execution = beginUiCheck(root, targets, name, args.runId, resolution ? {
+      profile: resolution.profile.id, profileSource: resolution.source,
+    } : {});
     executionContext.getStore().execution = execution;
     return dispatchToolBody(id, name, { ...args, runId: execution.handle.metadata.runId });
   } catch (error) {
@@ -585,11 +590,12 @@ async function dispatchToolBody(id, name, args) {
     }
     if (name === "wl_ui_list_rules") {
       const loader = await import("../standards/rules-loader.mjs");
+      const { profile } = executionContext.getStore().resolution;
       const rules = loader.listRules({
         category: args.category,
         severity: args.severity,
         autoFixable: args.autoFixable,
-      });
+      }).filter(rule => ruleEnabledForProfile(rule, profile.id));
       const summary = rules.map((r) => ({
         id: r.id,
         severity: r.severity,
@@ -602,7 +608,7 @@ async function dispatchToolBody(id, name, args) {
           {
             type: "text",
             text: JSON.stringify(
-              { total: summary.length, rules: summary },
+              { profile: profile.id, total: summary.length, rules: summary },
               null,
               2,
             ),
@@ -614,13 +620,14 @@ async function dispatchToolBody(id, name, args) {
     if (name === "wl_ui_describe_rule") {
       const loader = await import("../standards/rules-loader.mjs");
       const rule = loader.getRule(args.id);
-      if (!rule) {
+      const { profile } = executionContext.getStore().resolution;
+      if (!rule || !ruleEnabledForProfile(rule, profile.id)) {
         sendResult(id, {
           content: [
             {
               type: "text",
               text: JSON.stringify(
-                { ok: false, reason: `规则 ${args.id} 未注册` },
+                { ok: false, profile: profile.id, reason: rule ? `规则 ${args.id} 不适用于当前预设 ${profile.id}` : `规则 ${args.id} 未注册` },
                 null,
                 2,
               ),
@@ -629,8 +636,9 @@ async function dispatchToolBody(id, name, args) {
         });
         return;
       }
+      const effective = ruleForProfile(rule, profile);
       sendResult(id, {
-        content: [{ type: "text", text: JSON.stringify(rule, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify(effective, null, 2) }],
       });
       return;
     }

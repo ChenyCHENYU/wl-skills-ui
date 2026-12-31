@@ -84,7 +84,7 @@ L4 runtime  → 业务渲染 API（defineColumns / renderOps / preset）
 
 ## 多编辑器适配
 
-详见 [`_compat/README`](_compat/README.md)：支持 GitHub Copilot / Cursor / Windsurf / Kiro / Trae 等。
+详见 [`_compat/README`](_compat/README.md)：支持 GitHub Copilot / Cursor / Devin Desktop / Kiro / Trae 等。
 
 ## 扩展机制
 

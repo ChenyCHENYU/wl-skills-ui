@@ -4,8 +4,8 @@ html body .el-tree {
   background: transparent;
 
   .el-tree-node__content {
-    min-height: 32px;
-    border-radius: 6px;
+    min-height: var(--wl-tree-height, 32px);
+    border-radius: var(--wl-tree-radius, 6px);
     transition: background-color 0.2s, color 0.2s;
   }
 

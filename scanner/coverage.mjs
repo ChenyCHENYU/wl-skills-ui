@@ -1,3 +1,4 @@
+import { supportsSkill } from "../standards/profiles-loader.mjs";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -240,14 +241,13 @@ export function createCoverageCollector() {
 
 export function filterCoverageForProfile(coverage, profile) {
   if (!profile) return coverage;
+  if (profile.mode === "audit") {
+    const files = Object.fromEntries(Object.entries(coverage.files || {}).map(([file, item]) =>
+      [file, { ...item, recommendedSkills: profile.skills }]));
+    return { ...coverage, files, recommendedSkills: Object.keys(files).length ? profile.skills : [], unsupportedVendors: [] };
+  }
   const adapters = new Set(profile.adapters || []);
-  const disallowedVendorSkills = new Set(
-    VENDOR_REGISTRY.filter((vendor) => !adapters.has(vendor.id)).map(
-      (vendor) => vendor.skill,
-    ),
-  );
-  const filterSkills = (skills = []) =>
-    skills.filter((skill) => !disallowedVendorSkills.has(skill));
+  const filterSkills = (skills = []) => skills.filter(skill => supportsSkill(profile, skill));
   const files = Object.fromEntries(
     Object.entries(coverage.files || {}).map(([file, item]) => [
       file,
@@ -267,6 +267,11 @@ export function filterCoverageForProfile(coverage, profile) {
 }
 
 export function recommendFlows({ issues = [], coverage = {}, profile } = {}) {
+  if (profile?.mode === "audit") return {
+    recommendedFlows: [],
+    nextActions: ["按项目组件和主题核对扫描结果。涉及全局样式时运行 bun run check:styles，并验证真实页面。"],
+    kitBridge: buildKitBridge(new Set(), coverage),
+  };
   const categories = new Set(issues.map((i) => i.category));
   const rules = new Set(issues.map((i) => i.rule));
   const flows = [];
@@ -280,7 +285,7 @@ export function recommendFlows({ issues = [], coverage = {}, profile } = {}) {
   } else {
     flows.push(profile?.mode === "skin" ? "legacy-skin-align" : "full-audit");
     nextActions.push(
-      `先运行 wl_ui_scan --profile ${profile?.id || "native-element"} --output summary 确认问题范围`,
+      `先运行 wl-ui scan --profile ${profile?.id || "native-element"} --output summary 确认问题范围`,
     );
     nextActions.push(
       "修复前运行 wl_ui_fix_dry_run 预览改动，不直接写入业务文件",
@@ -301,7 +306,7 @@ export function recommendFlows({ issues = [], coverage = {}, profile } = {}) {
   if (rules.has("R013") || rules.has("R021") || rules.has("R022")) {
     flows.push("progressive-migrate");
     nextActions.push(
-      "表格列定义建议升级为 defineColumns + renderOps，并补齐 BaseTable render-type/cid",
+      "按本次命中的规则核对操作列和表格标识，仅在 R021 命中时核对 render-type",
     );
   }
 
@@ -311,6 +316,14 @@ export function recommendFlows({ issues = [], coverage = {}, profile } = {}) {
     );
   }
 
+  return {
+    recommendedFlows: uniqueSorted(flows),
+    nextActions: uniqueSorted(nextActions),
+    kitBridge: buildKitBridge(rules, coverage),
+  };
+}
+
+export function buildKitBridge(rules, coverage) {
   const shouldUseKit =
     rules.has("R013") ||
     rules.has("R021") ||
@@ -320,16 +333,10 @@ export function recommendFlows({ issues = [], coverage = {}, profile } = {}) {
       ["query-table", "tree-table", "dialog-form"].includes(item),
     );
   return {
-    recommendedFlows: uniqueSorted(flows),
-    nextActions: uniqueSorted(nextActions),
-    kitBridge: {
-      needed: shouldUseKit,
-      reason: shouldUseKit
-        ? "扫描结果涉及页面结构、BaseTable 或操作列规范，建议在视觉统一后使用 wl-skills-kit 做规范化生成/修复。"
-        : "当前更适合由 wl-skills-ui 先完成样式绝对管控，无需强制切换到 wl-skills-kit。",
-      commands: shouldUseKit
-        ? ["wl-skills validate-page <page>", "wl-skills doctor-ui <project>"]
-        : [],
-    },
+    needed: shouldUseKit,
+    reason: shouldUseKit
+      ? "如工程已接入 wl-skills-kit，可按该工程的预设补查页面结构和代码规范。"
+      : "当前发现可用 UI 包独立复验。",
+    commands: shouldUseKit ? ["wl-skills validate <page>"] : [],
   };
 }

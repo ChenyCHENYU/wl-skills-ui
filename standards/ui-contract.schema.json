@@ -96,7 +96,7 @@
     "tokens": {
       "type": "array",
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^--(?:el|wk)-" }
+      "items": { "type": "string", "pattern": "^--(?:el|wl|wk)-" }
     },
     "constraints": {
       "type": "array",

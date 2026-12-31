@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { resolveProjectProfile, supportsSkill } from "../standards/profiles-loader.mjs";
 import { runTaskAction, taskCatalog } from "./task-integration.mjs";
 import { invokeExecutor } from "./executor-cli.mjs";
 import { publicCliInventory } from "./cli-catalog.mjs";
@@ -71,7 +72,15 @@ function envelopeError(code, message, field) {
 
 async function requestEnvelope(input) {
   if (input && input.operation === "execute") {
-    return protocol.requestExecute(input, { readStatus: (root, runId) => runOperation("status", { projectRoot: root, runId }), invoke: invokeExecutor });
+    let profile;
+    return protocol.requestExecute(input, {
+      readStatus: (root, runId) => {
+        const result = runOperation("status", { projectRoot: root, runId });
+        profile = result.decision?.profile;
+        return result;
+      },
+      invoke: admitted => invokeExecutor({ ...admitted, profile }),
+    });
   }
   return protocol.request(input, runOperation);
 }
@@ -79,7 +88,15 @@ async function requestEnvelope(input) {
 export async function runCli(argv) {
   const sub = argv[0];
   if (sub === "describe") {
-    console.log(JSON.stringify(protocol.describe(), null, 2));
+    const description = protocol.describe();
+    const projectIndex = argv.indexOf("--project");
+    if (projectIndex >= 0) {
+      const projectRoot = argv[projectIndex + 1];
+      if (!projectRoot || projectRoot.startsWith("-")) throw new Error("--project 需要指定项目目录");
+      const { profile } = resolveProjectProfile({ projectRoot });
+      description.inventory.skills = description.inventory.skills.filter(s => supportsSkill(profile, s.id));
+    }
+    console.log(JSON.stringify(description, null, 2));
     return 0;
   }
   if (sub === "request") {

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, mkdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 import jsonc from "./shared-jsonc.cjs";
@@ -57,7 +57,33 @@ export function remove(content, affixes = {}) {
 }
 
 export function createState(old = {}) {
-  return { old, files: { ...old.files }, managedBlocks: { ...old.managedBlocks }, blockAffixes: { ...old.blockAffixes }, managedJson: { ...old.managedJson }, managedJsonText: { ...old.managedJsonText }, managedMcp: { layoutVersion: 1, records: { ...old.managedMcp?.records } }, contributions: { ...old.contributions }, references: { ...old.references } };
+  const createdDirs = new Set(Array.isArray(old.createdDirs) ? old.createdDirs : []);
+  return { old, createdDirs, files: { ...old.files }, managedBlocks: { ...old.managedBlocks }, blockAffixes: { ...old.blockAffixes }, managedJson: { ...old.managedJson }, managedJsonText: { ...old.managedJsonText }, managedMcp: { layoutVersion: 1, records: { ...old.managedMcp?.records } }, contributions: { ...old.contributions }, references: { ...old.references } };
+}
+
+// recursive mkdir returns the first directory actually created by this call.
+export function ensureOwnedParent(root, full, state) {
+  const first = mkdirSync(dirname(full), { recursive: true });
+  if (!first) return;
+  for (let dir = dirname(full); dir !== root; dir = dirname(dir)) {
+    state.createdDirs.add(relative(root, dir).replaceAll("\\", "/"));
+    if (dir === first) break;
+  }
+}
+
+// Only an actual removal can retire its empty parents. Older manifests do
+// not establish directory ownership, even if the files were package-owned.
+export function removeOwnedFile(root, full, state) {
+  unlinkSync(full);
+  for (let dir = dirname(full); dir !== root; dir = dirname(dir)) {
+    const key = relative(root, dir).replaceAll("\\", "/");
+    if (!key || !state.createdDirs.has(key)) break;
+    try {
+      if (realpathSync(dir) !== resolve(realpathSync(root), key)) break;
+      rmdirSync(dir);
+      state.createdDirs.delete(key);
+    } catch { break; }
+  }
 }
 
 function preserve(state, rel, reason) {
@@ -76,9 +102,10 @@ export function writeOwnedFile({ root, rel, content, state, dryRun }) {
   if (existing !== null && (!baseline || hash(existing) !== baseline)) {
     return preserve(state, rel, baseline ? "本地修改" : existing === content ? "相同内容由项目拥有" : "项目已有文件");
   }
+  if (existing === content) return true;
   if (dryRun) console.log(`  [dry-run] 写入 ${rel}`);
   else {
-    mkdirSync(dirname(full), { recursive: true });
+    ensureOwnedParent(root, full, state);
     atomicWriteFile(full, content);
     console.log(`  ✔ 写入 ${rel}`);
   }
@@ -120,14 +147,15 @@ export function writeRouter({ root, rel, block, state, dryRun, legacyHeader = ""
   if (existsSync(full) && !oldWhole) plan.affixes.keepFile = true;
   const { content } = plan;
   state.blockAffixes[rel] = plan.affixes;
+  state.files[rel] = hash(content);
+  state.managedBlocks[rel] = hash(block);
+  if (existing === content) return true;
   if (dryRun) console.log(`  [dry-run] 写入托管区块 ${rel}`);
   else {
-    mkdirSync(dirname(full), { recursive: true });
+    ensureOwnedParent(root, full, state);
     atomicWriteFile(full, content);
     console.log(`  ✔ 写入托管区块 ${rel}`);
   }
-  state.files[rel] = hash(content);
-  state.managedBlocks[rel] = hash(block);
   return true;
 }
 

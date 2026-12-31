@@ -6,7 +6,9 @@
 wl-ui-mcp
 ```
 
-推荐在已安装本包的目标项目执行 `wl-ui init --hosts codex,zcode,kilo --mcp`，由安装器按所选宿主生成原生项目配置；不要把下面的通用 `mcpServers` 示例直接套给所有宿主。生成配置使用本地脚本绝对路径和 `WL_PROJECT_ROOT`。`wl-ui doctor` 检查配置内容与本地运行依赖，宿主加载和连接仍需实测；没有已验证项目配置契约的宿主会显示手动接入诊断。
+在已安装本包的项目中运行 `wl-ui init`，默认给 Codex 配置 MCP。其他客户端按实际使用选择，例如 `wl-ui init --hosts codex,gemini,zcode`。旧项目保存过关闭设置时，执行 `wl-ui update --mcp` 恢复。用 `wl-ui doctor` 检查配置和本地依赖，再重载客户端核对实际工具列表。
+
+安装器会按客户端要求生成配置，包含本地脚本绝对路径和 `WL_PROJECT_ROOT`。下面的手动示例仅适用于使用 `mcpServers` 格式且能找到 `wl-ui-mcp` 的客户端。
 
 ```json
 {

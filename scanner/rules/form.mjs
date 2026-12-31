@@ -1,16 +1,81 @@
 /** scanner/rules/form.mjs — 表单控件规则：R006 R007 R008 R042 R044 */
 import { lineOf, issue, findTags } from "./_shared.mjs";
+import { literalStyleRules, selectorParts } from "./_style-blocks.mjs";
 
-function isPickerPanelScoped(selector) {
-  const pickerBranches = selector
-    .split(",")
-    .filter((branch) => /\.el-date-picker(?![-\w])/.test(branch));
-  return (
-    pickerBranches.length > 0 &&
-    pickerBranches.every((branch) =>
-      /\.el-picker__popper|\.wl-ui-picker-geometry-off/.test(branch),
-    )
-  );
+const PICKER_PANEL = /\.(?:el-date-picker|el-date-range-picker|el-month-range-picker)(?![-\w])/;
+const POPPER = /\.el-picker__popper(?![-\w])/;
+const EDITOR = /\.el-date-editor(?![-\w])/;
+const CSS_FUNCTION = /:([\w-]+)\(([^()]*)\)/g;
+
+function targetsPicker(branch, inheritsPicker = false) {
+  const target = selectorParts(branch, /[\s>+~]/).at(-1);
+  if (!target) return false;
+  const direct = target.replace(/\[[^\]]*\]/g, "").replace(CSS_FUNCTION, "");
+  if (EDITOR.test(direct)) return false;
+  return PICKER_PANEL.test(direct) || inheritsPicker && direct.startsWith("&") ||
+    [...target.matchAll(CSS_FUNCTION)].some(([, name, alternatives]) =>
+      ["is", "where", "global", "deep"].includes(name) &&
+      selectorParts(alternatives).some((alternative) => targetsPicker(alternative)),
+    );
+}
+
+function barePopper(branch) {
+  const direct = branch.replace(/\[[^\]]*\]/g, "");
+  return POPPER.test(direct.replace(CSS_FUNCTION, "")) ||
+    [...direct.matchAll(CSS_FUNCTION)].some(([, name, alternatives]) =>
+      ["is", "where", "global", "deep"].includes(name) &&
+      selectorParts(alternatives).every((alternative) => POPPER.test(alternative)),
+    );
+}
+
+// A lower bound can prove a full panel. A fixed upper bound cannot.
+// Keep the analysis local to the declaration. Never resolve user variables or run Sass.
+const FULL_WIDTH = /^100(?:\.0+)?(?:%|[dsl]?vw)$/;
+const FULL_HEIGHT = /^100(?:\.0+)?(?:%|[dsl]?vh)$/;
+const DIMENSION = /^(?:\d+\.?\d*|\.\d+)(?:px|r?em|%|[dsl]?v[hw])$/;
+const CAP = /^(?:\d+\.?\d*|\.\d+)(?:px|r?em)$/;
+
+function boundedMinimum(values, risks) {
+  if (values.some(value => CAP.test(value))) return null;
+  if (risks.every(risk => risk === "error")) return "error";
+  return risks.some(Boolean) ? "review" : null;
+}
+
+function dimensionRisk(value, full, depth = 0) {
+  if (full.test(value)) return "error";
+  if (DIMENSION.test(value) && parseFloat(value) > 0) return "review";
+  const call = /^(calc|min|max|clamp|var)\((.*)\)$/s.exec(value);
+  if (!call) return null;
+  if (depth >= 12) return "review";
+  const [, name, body] = call;
+  // A CSS variable may override even a full-viewport fallback.
+  if (name === "var") return "review";
+  if (name === "calc") {
+    const identity = body.trim().replace(/\s+[-+]\s+0(?:\.0+)?(?:px|r?em|%|[dsl]?v[hw])$/, "");
+    return dimensionRisk(identity, full, depth + 1) || "review";
+  }
+  const parts = selectorParts(body);
+  if (!parts.length) return null;
+  const risks = parts.map(part => dimensionRisk(part, full, depth + 1));
+  if (name === "min") return boundedMinimum(parts, risks);
+  if (name === "clamp") {
+    if (parts.length !== 3) return null;
+    // clamp(lo, x, hi) = max(lo, min(x, hi)); the minimum can win even over hi.
+    if (risks[0] === "error") return "error";
+    if (CAP.test(parts[0]) && CAP.test(parts[2])) return null;
+    return boundedMinimum(parts.slice(1), risks.slice(1)) || "review";
+  }
+  if (risks.includes("error")) return "error";
+  return risks.some(Boolean) ? "review" : null;
+}
+
+function pickerGeometry({ property, value }) {
+  if (property === "position" && value === "fixed") return "error";
+  if (property === "inset" && /^0(?:px|r?em|%|[dsl]?v[hw])?$/.test(value)) return "error";
+  const size = /^(min-)?(width|inline-size|height|block-size)$/.exec(property);
+  if (!size) return null;
+  const risk = dimensionRisk(value, ["width", "inline-size"].includes(size[2]) ? FULL_WIDTH : FULL_HEIGHT);
+  return size[1] && risk ? "review" : risk;
 }
 
 export const formRules = [
@@ -79,43 +144,39 @@ export const formRules = [
     },
   },
 
-  // R042: .el-date-picker 同时是弹层类，裸几何样式会把 Teleport 面板放大甚至全屏。
+  // R042: 布局几何命中的是弹层面板，不应从表单输入宽度直接继承。
   {
     id: "R042",
     category: "form",
     severity: "error",
     name: "裸 .el-date-picker 几何样式污染 Teleport 弹层",
-    checkStyle(style, file, lineOffset) {
+    checkStyle(style, file, lineOffset, context) {
       const issues = [];
-      const rulePattern = /([^{}]*\.el-date-picker(?![-\w])[^{}]*)\{([^{}]*)\}/g;
-      let match;
-      while ((match = rulePattern.exec(style)) !== null) {
-        const selector = match[1].trim();
-        const declarations = match[2];
-        if (isPickerPanelScoped(selector)) continue;
-        const hasDangerousGeometry =
-          /(?:^|;)\s*(?:width|inline-size)\s*:\s*100(?:%|[dsl]?vw)/m.test(
-            declarations,
-          ) ||
-          /(?:^|;)\s*(?:height|block-size)\s*:\s*100(?:%|[dsl]?vh)/m.test(
-            declarations,
-          ) ||
-          /(?:^|;)\s*position\s*:\s*fixed/m.test(declarations) ||
-          /(?:^|;)\s*inset\s*:\s*0(?:px|r?em|%|vh|vw)?(?:\s*!important)?\s*(?:;|$)/m.test(
-            declarations,
-          );
-        if (!hasDangerousGeometry) continue;
-        issues.push(
-          issue(
-            file,
-            lineOf(style, match.index, lineOffset),
-            "R042",
-            "form",
-            "error",
-            "裸 .el-date-picker 同时命中输入组件弹层，可能导致日期面板全屏",
-            "表单输入宽度请改用 .el-date-editor 或组件 style=\"width:100%\"；弹层定制必须从 .el-picker__popper 开始限定",
+      if (!PICKER_PANEL.test(style)) return issues;
+      for (const { selectors, declarations } of literalStyleRules(style)) {
+        const groups = selectors.map((selector) => selectorParts(selector));
+        const ownBranches = groups.at(-1);
+        const ancestors = groups.slice(0, -1);
+        const parentTargetsPicker = ancestors.at(-1)?.every((branch) => targetsPicker(branch)) || false;
+        const pickerBranches = ownBranches.filter((branch) => targetsPicker(branch, parentTargetsPicker));
+        if (!pickerBranches.length) continue;
+        if (context?.scoped && !selectors.some((selector) => /:(?:global|deep)\(/.test(selector))) continue;
+        const declarationsByRisk = declarations.map((entry) => ({ ...entry, risk: pickerGeometry(entry) }));
+        const geometry = declarationsByRisk.find((entry) => entry.risk === "error") ||
+          declarationsByRisk.find((entry) => entry.risk === "review");
+        if (!geometry) continue;
+        const scoped = ancestors.some((branches) => branches.every(barePopper)) || pickerBranches.every(barePopper);
+        if (scoped && geometry.risk === "review") continue;
+        const severity = scoped ? "review" : geometry.risk;
+        issues.push({
+          ...issue(
+            file, lineOf(style, geometry.index, lineOffset), "R042", "form", severity,
+            `日期弹层面板的 ${geometry.property}: ${geometry.value} 可能撑大单日历或范围面板`,
+            "输入尺寸应写在 .el-date-editor 或组件根；弹层确需定制时，限定当前 popper 并在门户验收单/双日历、窄屏和选择回填",
           ),
-        );
+          manualReview: severity === "review",
+          fixable: false,
+        });
       }
       return issues;
     },
@@ -127,9 +188,10 @@ export const formRules = [
     category: "form",
     severity: "info",
     name: "表单静态标签宽度偏小（< 150px）",
-    check(template, file, lineOffset) {
+    check(template, file, lineOffset, context) {
       const issues = [];
-      for (const tagName of ["el-form", "BaseForm", "base-form", "BaseQuery", "base-query"]) {
+      const tags = context?.profile && !context.profile.adapters.includes("base") ? ["el-form"] : ["el-form", "BaseForm", "base-form", "BaseQuery", "base-query"];
+      for (const tagName of tags) {
         for (const tag of findTags(template, tagName)) {
           const match = tag.text.match(/(?:^|\s)(?:label-width|labelWidth)\s*=\s*["'](\d+)px["']/);
           if (!match || Number(match[1]) >= 150) continue;
@@ -157,9 +219,10 @@ export const formRules = [
     category: "form",
     severity: "review",
     name: "多列表单标签宽度过大（≥ 240px）",
-    check(template, file, lineOffset) {
+    check(template, file, lineOffset, context) {
       const issues = [];
-      for (const tagName of ["el-form", "BaseForm", "base-form"]) {
+      const tags = context?.profile && !context.profile.adapters.includes("base") ? ["el-form"] : ["el-form", "BaseForm", "base-form"];
+      for (const tagName of tags) {
         for (const tag of findTags(template, tagName)) {
           const widthAttribute = tag.text.match(
             /(?:^|\s)(:)?(?:label-width|labelWidth)\s*=\s*(["'])([\s\S]*?)\2/,

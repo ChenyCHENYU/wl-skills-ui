@@ -3,7 +3,7 @@
  * 替代旧的 scripts/batch-fix.py，使用与 scanner 一致的容差逻辑
  *
  * 修复项：
- *   - el-table-column: 缺 align="center"        → 添加
+ *   - el-table-column: 表头、数据单元格缺省或静态偏移 → 居中
  *   - el-input / el-select: 缺 size="small"     → 添加
  *   - el-date/time-picker: 缺 size / width       → 添加或合并
  *   - el-button / BaseToolbar: 缺 small          → 添加
@@ -13,14 +13,19 @@
  *   - el-table 普通数据列: 缺 overflow tooltip → 添加
  *   - <style>/<template> 内可映射 hex 颜色      → 替换为 var(--el-color-*)
  */
+import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { createSnapshot } from "./snapshot.mjs";
-import { TOKEN_MAP, hasTrueBooleanAttr } from "./rules/_shared.mjs";
+import { resolveThemeColors } from "./theme-colors.mjs";
+import { styleColors, templateColors } from "./rules/color.mjs";
+import { hasTrueBooleanAttr } from "./rules/_shared.mjs";
 import { CREATE_ACTION_LABEL, STATIC_BUTTON_ICON_BY_LABEL } from "./rules/button.mjs";
 import { getRules } from "./rules/index.mjs";
 import { walkSourceFiles, sourceExtensions } from "./engine.mjs";
+import { createProjectBoundary } from "./project-boundary.mjs";
+import { columnCenterEdits } from "./rules/column-centering.mjs";
 import { fixFormColon } from "./rules/formColon.mjs";
 import { loadExemptConfig } from "./exempt.mjs";
 import { parseVueSfc } from "./sfc-parser.mjs";
@@ -41,9 +46,8 @@ const FIXES = {
   "base-toolbar": [{ rule: "R041", attr: "size", value: "small" }],
   BaseToolbar: [{ rule: "R041", attr: "size", value: "small" }],
   "el-table": [{ rule: "R002", attr: "empty-text", value: "暂无数据" }],
-  "el-table-column": [
-    { rule: "R001", attr: "align", value: "center", replaceStatic: true },
-  ],
+  "el-table-column": [],
+  ElTableColumn: [],
   BaseTable: [
     { rule: "R003", attr: "empty-text", value: "暂无数据" },
     {
@@ -151,7 +155,7 @@ function addAttrIfMissing(
   return { text: newTag, changed: true };
 }
 
-function fixTemplateAttrs(content, enabledRules) {
+function fixTemplateAttrs(content, enabledRules, profile) {
   const tagPattern = new RegExp(
     `<(${Object.keys(FIXES)
       .sort((a, b) => b.length - a.length)
@@ -174,10 +178,14 @@ function fixTemplateAttrs(content, enabledRules) {
     result += content.slice(pos, m.index);
     const tagName = m[1];
     let { text, end } = parseTag(content, m.index, tagName);
-    const fixes = FIXES[tagName].filter(({ rule }) => enabledRules.has(rule));
-    if (tagName === "el-table-column" && text.includes('type="selection"')) {
-      if (enabledRules.has("R014")) {
-        fixes.push({ rule: "R014", attr: "header-align", value: "center" });
+    const fixes = /^(?:base-toolbar|BaseToolbar)$/.test(tagName) && !profile.adapters.includes("base")
+      ? [] : FIXES[tagName].filter(({ rule }) => enabledRules.has(rule));
+    if ((tagName === "el-table-column" || tagName === "ElTableColumn") &&
+        (enabledRules.has("R001") || enabledRules.has("R014"))) {
+      for (const edit of columnCenterEdits(text).sort((a, b) => b.start - a.start)) {
+        if (!enabledRules.has(edit.rule)) continue;
+        text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+        incrementRule(changesByRule, edit.rule);
       }
     }
     if (
@@ -307,39 +315,30 @@ function fixPrimaryActionButtons(content) {
   return { content: result, changes };
 }
 
-function fixHexColors(content, enabledRules) {
+function fixHexColors(content, enabledRules, colors) {
   const changesByRule = {};
-  let result = content;
-
-  function replaceMappedHex(body, rule) {
-    return body.replace(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g, (match) => {
-      const replacement = TOKEN_MAP[match.toLowerCase()];
-      if (!replacement) return match;
+  if (!colors || !content.includes("#")) return { content, changesByRule };
+  const parsed = parseVueSfc(content, { mode: "fast" });
+  const edits = [];
+  function collect(block, matches, rule) {
+    for (const { index, hex, attribute } of matches) {
+      if (attribute && !["color", "style", ":style", "v-bind:style"].includes(attribute)) continue;
+      const replacement = colors.lookup(hex)?.replacement;
+      if (!replacement) continue;
       incrementRule(changesByRule, rule);
-      return replacement;
-    });
-  }
-
-  // Style 块内
-  if (enabledRules.has("R016")) {
-    result = result.replace(/<style[^>]*>([\s\S]*?)<\/style>/g, (full, body) => {
-      return full.replace(body, replaceMappedHex(body, "R016"));
-    });
-  }
-
-  // 使用扫描器的外层块范围，避免嵌套插槽截断模板或命中模板外的 script。
-  if (enabledRules.has("R017")) {
-    const { template } = parseVueSfc(result, { mode: "fast" });
-    if (template.offset > 0) {
-      const tags = /<!--[\s\S]*?-->|<[a-zA-Z][\w.:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
-      const attributes = /\s+([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
-      const body = template.text.replace(tags, (tag) => tag.startsWith("<!--") ? tag : tag.replace(attributes, (attribute, name) =>
-        ["color", "style", ":style"].includes(name) ? replaceMappedHex(attribute, "R017") : attribute));
-      result = result.slice(0, template.offset) + body + result.slice(template.offset + template.text.length);
+      edits.push({ start: block.offset + index, length: hex.length, replacement });
     }
   }
-
-  return { content: result, changesByRule };
+  if (enabledRules.has("R016")) {
+    for (const style of parsed.styles) collect(style, styleColors(style.text), "R016");
+  }
+  if (enabledRules.has("R017") && parsed.template.offset > 0) {
+    collect(parsed.template, templateColors(parsed.template.text), "R017");
+  }
+  for (const { start, length, replacement } of edits.sort((a, b) => b.start - a.start)) {
+    content = content.slice(0, start) + replacement + content.slice(start + length);
+  }
+  return { content, changesByRule };
 }
 
 /**
@@ -353,14 +352,16 @@ export function runFix({
   dryRun = false,
   projectRoot,
   noSnapshot = false,
-  profile = "native-element",
+  profile: inputProfile,
   only,
   skip,
   expectedPlanHash,
   exemptConfig,
 }) {
   const enabledRules = new Set(FIXED_RULE_IDS);
-  const applicableRules = getRules({ profile });
+  const { profile: effective } = resolveProjectProfile({ projectRoot, profile: inputProfile });
+  const profile = effective.id;
+  const applicableRules = getRules({ projectRoot, profile });
   const profileRules = new Set(applicableRules.map(({ id }) => id));
   for (const rule of [...enabledRules]) {
     if (!profileRules.has(rule)) enabledRules.delete(rule);
@@ -382,10 +383,12 @@ export function runFix({
 
   // 第一遍：收集所有需要改动的文件及其内容
   const root = projectRoot || resolve(target, "..");
+  const projectBoundary = createProjectBoundary(root);
+  const colors = enabledRules.has("R016") || enabledRules.has("R017") ? resolveThemeColors(root) : null;
   const exempt = exemptConfig || loadExemptConfig(root);
   const pending = [];
   const extensions = sourceExtensions(applicableRules.filter(rule => enabledRules.has(rule.id)));
-  for (const filePath of walkSourceFiles(target, exclude, root, extensions)) {
+  for (const filePath of walkSourceFiles(target, exclude, root, extensions, null, projectBoundary)) {
     totalFiles++;
     const relPath = relative(root, filePath).replace(/\\/g, "/");
     if (exempt.isExempt(relPath)) continue;
@@ -407,21 +410,20 @@ export function runFix({
     };
 
     if (filePath.endsWith(".vue")) {
-      collect(fixTemplateAttrs(content, activeRules));
-
-      if (activeRules.has("R012")) {
-        collect(fixDialogTableEmpty(content), "R012");
+      const { template } = parseVueSfc(original, { mode: "fast" });
+      if (template.offset > 0) {
+        const body = template.text.split(/(<!--[\s\S]*?-->)/g).map(fragment => {
+          if (!fragment || fragment.startsWith("<!--")) return fragment;
+          content = fragment;
+          collect(fixTemplateAttrs(content, activeRules, effective));
+          if (activeRules.has("R012")) collect(fixDialogTableEmpty(content), "R012");
+          if (activeRules.has("R038")) collect(fixPrimaryActionButtons(content), "R038");
+          if (activeRules.has("R043")) collect(fixSemanticButtonIcons(content), "R043");
+          return content;
+        }).join("");
+        content = original.slice(0, template.offset) + body + original.slice(template.offset + template.text.length);
       }
-
-      if (activeRules.has("R038")) {
-        collect(fixPrimaryActionButtons(content), "R038");
-      }
-
-      if (activeRules.has("R043")) {
-        collect(fixSemanticButtonIcons(content), "R043");
-      }
-
-      collect(fixHexColors(content, activeRules));
+      collect(fixHexColors(content, activeRules, colors));
     }
     if (activeRules.has("R045")) collect(fixFormColon(content, { filename: relPath }), "R045");
     if (changes > 0 && content !== original) {
@@ -435,6 +437,7 @@ export function runFix({
     .update(
       JSON.stringify({
         profile,
+        theme: colors?.theme,
         enabledRules: [...enabledRules].sort(),
         files: pending.map(({ filePath, original, content }) => ({
           file: relative(root, filePath).replace(/\\/g, "/"),
@@ -490,6 +493,7 @@ export function runFix({
 
   return {
     totalFiles,
+    separatedProjects: projectBoundary.summary(),
     changedFiles,
     totalChanges,
     changesByRule,
@@ -498,4 +502,21 @@ export function runFix({
     planHash,
     snapshotId,
   };
+}
+
+export function describeFixPreview(plan, scanned, issues = scanned.issues) {
+  const hasChecks = scanned.ruleExecutions.some((rule) => rule.calls > 0);
+  const enabled = new Set(plan.enabledRules);
+  const manualIssues = plan.totalChanges > 0
+    ? issues.filter((issue) => !enabled.has(issue.rule) || issue.manualReview || issue.fixable === false).length
+    : issues.length;
+  const status = plan.totalChanges > 0 ? "fixable" : issues.length > 0 ? "manual-review" : hasChecks ? "clean" : "unscanned";
+  const message = {
+    fixable: `已预演 ${plan.totalChanges} 处可修复改动${manualIssues ? `，另有 ${manualIssues} 项需人工处理` : ""}。应用后需复检。`,
+    "manual-review": `发现 ${manualIssues} 项现有问题，此计划未生成自动改动。请查看扫描结果并人工处理。`,
+    clean: "所选检查已执行，当前范围未发现问题。",
+    unscanned: "所选检查在当前目标上未执行。请核对目标、规则范围和豁免。",
+  }[status];
+  return { status, message, checkedFiles: scanned.checkedFiles.length, issueCount: issues.length,
+    manualIssues, plannedChanges: plan.totalChanges };
 }

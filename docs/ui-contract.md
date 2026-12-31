@@ -23,7 +23,7 @@
 | `components` | 通用 family、已知 implementation、数量与能力 |
 | `actions` | create/search/edit 等语义、位置、small/icon 状态 |
 | `rules` | 场景要求与页面实际观察到的 R-rule |
-| `tokens` | 使用到的公开 `--el-*` / `--wk-*` token 名 |
+| `tokens` | 使用到的公开 `--wl-*` / `--el-*` / `--wk-*` token 名 |
 | `constraints` | 中心轴、small icon、Picker 几何隔离等通用约束 |
 | `fingerprint` | 排除来源元数据后的稳定语义 sha256 |
 

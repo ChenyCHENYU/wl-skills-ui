@@ -45,15 +45,16 @@ export const tagRules = [
             "R009",
             "tag",
             "warning",
-            `状态字段 "${fieldName}" 使用纯文本渲染，应改为 renderTagNode / ElTag`,
-            `使用 defineColumns() 包裹列定义，或手动添加 defaultSlot: ({ row }) => renderTagNode(row.${fieldName}, MAP)`,
+            `状态字段 "${fieldName}" 使用纯文本渲染，建议使用 ElTag`,
+            `在当前列的默认插槽中用 el-tag 展示 row.${fieldName}，按状态映射颜色和文案`,
           ),
         );
       }
       return issues;
     },
     // 脚本式列定义（columnsDef / columns 数组）中状态字段纯文本（含 logicType:dict 但无 defaultSlot）
-    checkScript(script, file, lineOffset) {
+    checkScript(script, file, lineOffset, context) {
+      if (context?.profile && !context.profile.adapters.includes("base")) return [];
       const issues = [];
       const lines = script.split("\n");
       for (let i = 0; i < lines.length; i++) {
@@ -118,7 +119,7 @@ export const tagRules = [
               "tag",
               "warning",
               '分类字段 ElTag 未使用 effect="plain"（outline 风格），视觉权重过高',
-              '添加 effect="plain"，或使用 renderClassifyTag() 自动渲染',
+              '添加 effect="plain"',
             ),
           );
         }

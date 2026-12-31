@@ -8,6 +8,14 @@
     "skill": "element/el-form"
   },
   {
+    "task": "日期选择器弹出后右侧大片空白，单日历和双日历都要修",
+    "skill": "element/el-form"
+  },
+  {
+    "task": "炉坯上料首进菜单白屏然后浏览器 OOM",
+    "skill": "runtime/style-align"
+  },
+  {
     "task": "弹窗样式对齐",
     "skill": "element/el-dialog"
   },

@@ -34,12 +34,12 @@ AG Grid 的 no-rows overlay 在不同版本中可能覆盖整张 Grid。直接�
    `.ag-body`。
 3. 把 overlay 的 `top/height` 对齐真实数据区，不计算固定表头高度。
 4. 数据区小于 160px 时，为 grid host 添加包内最小高度标记，保证完整空态可容纳。
-5. 上下分屏只给持有空态表格的 pane 设置内容需求地板（pane 内非表格内容实测高度 +
-   空态最小数据区高度），未持有空态表格的 pane 不钉死，拖动手柄始终保留行程；
+5. 上下分屏只给持有可见空态表格的 pane 设置内容需求地板。沿通往该表格的布局分支累计可见兄弟内容、padding、border、margin 与纵向 gap，不引用 pane 已撑大的实测高度；未持有空态表格的 pane 不钉死，拖动手柄始终保留行程；
    空间不足时仅让 `.drager_row` 承担纵向滚动。
 6. 左右分屏把两个 pane 撑到同一最小高度，仅让 `.drag-col-container` 承担纵向滚动。
 7. 弹窗内独立空表由 `.el-dialog__body` 承担滚动，不突破弹窗可视边界。
 8. 数据恢复、路由卸载或手动卸载守护时，包添加的属性和 CSS 变量全部清理。
+9. 检查完整祖先链的隐藏状态，零尺寸宿主等待恢复。`v-show` 的 display/visibility 变化通过共享 MutationObserver 合并刷新，私有 CSS 变量写入不会触发新一轮计量。
 
 运行时只写 `data-wl-ui-empty-*` 和 `--wl-ui-empty-*` 私有标记，不修改行高、列配置、
 分屏比例或有数据时的 AG Grid 内部滚动。
@@ -79,6 +79,8 @@ refreshAgGridEmptyStateLayout();
 `transform` 和插图缩放补丁，避免形成两套定位逻辑。不要新增业务侧 `!important` 覆盖。
 
 ## 验收
+
+隐藏空表、详情显隐与菜单缓存返回必须同时遵循[高度生命周期闭环](../standards/ui/08-scroll-height-lifecycle.md)。
 
 - 单层表头和分组表头的 overlay 顶部都从真实数据区开始；
 - 数据区高度不低于 160px，插图、主文案、辅助说明均完整显示；

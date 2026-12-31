@@ -47,6 +47,8 @@ applyTo: "**/*.vue"
 
 ## Diagnose
 
+分屏内多个页签含 AG Grid 时，R046 提示按包根 `standards/ui/08-scroll-height-lifecycle.md` 验证隐藏空表、详情开关与菜单返回的高度稳定性。先检查包内守护和真实 DOM，禁止直接给业务页加全局裁切或固定高度上限。
+
 - ❌ 自行给 `.jh-tree` 写颜色覆盖（应用全局 `vendors/_jh-tree.scss`）
 - ❌ jh-drag-col 内自定义 padding 破坏拖拽条对齐
 - ❌ jh-drag-row 上下分栏缺可收缩高度链，拖动后仅靠 pane 的 `overflow:hidden` 裁切 AG Grid；AG 项目必须接入 `runtime/profiles/legacy-jh-ag`，由 ResizeObserver 通知表格内部重布局，禁止给外层随意加滚动条

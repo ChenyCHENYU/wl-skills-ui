@@ -178,6 +178,11 @@ export default defineConfigWithVueTs(
     },
   },
   {
+    name: "app/scanner-complexity",
+    files: ["scanner/engine.mjs", "scanner/rules/form.mjs", "scanner/rules/formColon.mjs"],
+    rules: { complexity: ["error", 20] },
+  },
+  {
     name: "app/test-control-flow-final",
     files: ["**/__tests__/**/*.{js,mjs,ts}"],
     rules: { "no-await-in-loop": "off" },

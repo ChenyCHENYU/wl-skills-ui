@@ -1,11 +1,10 @@
 /**
  * runtime/core/renderers.ts — 通用渲染器 + 通用状态映射
  *
- * 依赖：vue / element-plus / @element-plus/icons-vue
+ * 运行时依赖 Vue。使用当前应用注册的 ElTag，操作图标按需打包。
  * 无业务耦合，可独立使用。
  */
-import { h, type VNode, type Component } from "vue";
-import { ElTag } from "element-plus";
+import { h, resolveDynamicComponent, type VNode, type Component, type FunctionalComponent } from "vue";
 import {
   View,
   Edit,
@@ -119,6 +118,19 @@ export function renderTagSlot(
   return h("span", { class: ["jh-cell-tag", typeClass] }, item.label);
 }
 
+// 在渲染时按应用解析，避免导入公共入口就要求安装 Element Plus。
+const RuntimeTag: FunctionalComponent<{ type: string, size: string, effect: string }> = (props, { slots }) => {
+  const tag = resolveDynamicComponent("ElTag");
+  if (typeof tag !== "string") {
+    // 字典默认色沿用当前 Element Plus 版本的默认值，避免把空串传给枚举属性。
+    return h(tag as Component, props.type ? props : { ...props, type: undefined }, slots);
+  }
+  return h("span", {
+    class: ["el-tag", `el-tag--${props.type || "primary"}`, `el-tag--${props.size}`, `el-tag--${props.effect}`],
+  }, [h("span", { class: "el-tag__content" }, slots.default?.())]);
+};
+RuntimeTag.inheritAttrs = false;
+
 /** 渲染分类/层级 plain outline Tag */
 export function renderClassifyTag(
   value: string | number | null | undefined,
@@ -128,7 +140,7 @@ export function renderClassifyTag(
   const item = map[value];
   if (!item) return null;
   return h(
-    ElTag,
+    RuntimeTag,
     { type: item.type || "primary", size: "small", effect: "plain" },
     () => item.label,
   );
@@ -211,7 +223,7 @@ export function renderDictClassifyTag(
   const colorMap = typeColorMap ?? DICT_COLOR_REGISTRY[dictKey];
   const tagType = (colorMap?.[String(value)] ?? autoTagType(value)) as any;
   return h(
-    ElTag,
+    RuntimeTag,
     { type: tagType, size: "small", effect: "plain" },
     () => label,
   );
@@ -294,7 +306,7 @@ export function renderAutoTagByLabel(
   const tag = autoTagTypeByLabel(label, fieldName);
   if (tag === null) return label;
   return h(
-    ElTag,
+    RuntimeTag,
     { type: tag.type as any, size: "small", effect: tag.plain ? "plain" : "light" },
     () => label,
   );

@@ -53,6 +53,7 @@ function emptyGrid({ bodyHeight, top = 0 }) {
   rect(host, { height: totalHeight, top });
   rect(root, { height: totalHeight, top });
   rect(body, { height: bodyHeight, top: top + 36 });
+  rect(host.querySelector(".ag-header"), { height: 36, top });
   return { body, host, overlay, root, totalHeight };
 }
 
@@ -83,6 +84,109 @@ afterEach(() => {
 });
 
 describe("AG Grid 空状态布局守护", () => {
+  for (const [attribute, value] of [["style", "display:none"], ["style", "visibility:hidden"], ["hidden", ""], ["aria-hidden", "true"]]) {
+    it(`隐藏祖先 ${attribute}=${value} 不参与空态预算，重新显示后恢复`, () => {
+      const wrapper = document.createElement("div");
+      const grid = emptyGrid({ bodyHeight: 64 });
+      wrapper.append(grid.host);
+      document.body.append(wrapper);
+      wrapper.setAttribute(attribute, value);
+      installAgGridEmptyStateGuard();
+      refreshAgGridEmptyStateLayout();
+      assert.ok(!grid.host.hasAttribute("data-wl-ui-empty-host"));
+      wrapper.removeAttribute(attribute);
+      refreshAgGridEmptyStateLayout();
+      assert.ok(grid.host.hasAttribute("data-wl-ui-empty-host"));
+      wrapper.setAttribute(attribute, value);
+      refreshAgGridEmptyStateLayout();
+      assert.equal(grid.host.style.getPropertyValue("--wl-ui-empty-host-min-height"), "");
+    });
+  }
+
+  it("零尺寸宿主等待布局恢复，不生成空态最小高度", () => {
+    const grid = emptyGrid({ bodyHeight: 64 });
+    document.body.append(grid.host);
+    rect(grid.host, { height: 0, width: 0 });
+    installAgGridEmptyStateGuard();
+    refreshAgGridEmptyStateLayout();
+    assert.ok(!grid.host.hasAttribute("data-wl-ui-empty-host"));
+    rect(grid.host, { height: 100 });
+    refreshAgGridEmptyStateLayout();
+    assert.ok(grid.host.hasAttribute("data-wl-ui-empty-host"));
+  });
+
+  it("数据 viewport 暂时为零时也不能把宿主留白累计成表头高度", () => {
+    const grid = emptyGrid({ bodyHeight: 0 });
+    document.body.append(grid.host);
+    rect(grid.host, { height: 1900 });
+    rect(grid.root, { height: 1900 });
+    installAgGridEmptyStateGuard();
+    for (let index = 0; index < 20; index++) refreshAgGridEmptyStateLayout();
+    assert.equal(grid.host.style.getPropertyValue("--wl-ui-empty-host-min-height"), "196px");
+  });
+
+  it("可见有数据页签与两个隐藏空表混用，反复计量不得撑高分区", () => {
+    const split = document.createElement("div");
+    split.className = "drager_row";
+    split.innerHTML = '<div class="drager_bottom"><div class="el-tabs__content"><div class="el-tab-pane">有数据的当前页签</div></div></div>';
+    const pane = split.firstElementChild;
+    for (let index = 0; index < 2; index++) {
+      const tab = document.createElement("div");
+      tab.className = "el-tab-pane";
+      tab.style.display = "none";
+      const grid = emptyGrid({ bodyHeight: 0 });
+      rect(grid.host, { height: 0, width: 0 });
+      tab.append(grid.host);
+      pane.firstElementChild.append(tab);
+    }
+    document.body.append(split);
+    rect(pane, { height: 300 });
+    installAgGridEmptyStateGuard();
+    for (let index = 0; index < 20; index++) refreshAgGridEmptyStateLayout();
+    assert.ok(!pane.hasAttribute("data-wl-ui-empty-pane"));
+    assert.ok(!split.hasAttribute("data-wl-ui-empty-scroll"));
+  });
+
+  it("预算只计入可见工具栏、边距和空态内容，旧分区高度不反馈进新预算", () => {
+    const split = document.createElement("div");
+    split.className = "drager_row";
+    split.innerHTML = '<div class="drager_bottom" style="padding:4px;display:flex;flex-direction:column;row-gap:6px"><div class="toolbar" style="margin-bottom:2px"></div></div>';
+    const pane = split.firstElementChild;
+    const grid = emptyGrid({ bodyHeight: 64 });
+    pane.append(grid.host);
+    document.body.append(split);
+    rect(pane, { height: 1900 });
+    rect(pane.firstElementChild, { height: 32 });
+    installAgGridEmptyStateGuard();
+    for (let index = 0; index < 20; index++) refreshAgGridEmptyStateLayout();
+    assert.equal(pane.style.getPropertyValue("--wl-ui-empty-pane-min-height"), "244px");
+    rect(pane.firstElementChild, { height: 20 });
+    refreshAgGridEmptyStateLayout();
+    assert.equal(pane.style.getPropertyValue("--wl-ui-empty-pane-min-height"), "232px");
+    split.remove();
+    refreshAgGridEmptyStateLayout();
+    assert.ok(!pane.hasAttribute("data-wl-ui-empty-pane"));
+    document.body.append(split);
+    refreshAgGridEmptyStateLayout();
+    assert.equal(pane.style.getPropertyValue("--wl-ui-empty-pane-min-height"), "232px");
+  });
+
+  it("同一分区并排空表取高度最大值，纵排空表累计需求", () => {
+    const split = document.createElement("div");
+    split.className = "drager_row";
+    split.innerHTML = '<div class="drager_bottom" style="display:flex;flex-direction:row"></div>';
+    const pane = split.firstElementChild;
+    pane.append(emptyGrid({ bodyHeight: 64 }).host, emptyGrid({ bodyHeight: 64 }).host);
+    document.body.append(split);
+    rect(pane, { height: 1900 });
+    installAgGridEmptyStateGuard();
+    refreshAgGridEmptyStateLayout();
+    assert.equal(pane.style.getPropertyValue("--wl-ui-empty-pane-min-height"), "196px");
+    pane.style.flexDirection = "column";
+    refreshAgGridEmptyStateLayout();
+    assert.equal(pane.style.getPropertyValue("--wl-ui-empty-pane-min-height"), "392px");
+  });
+
   it("始终按真实数据区定位并保留完整 160px 空态", () => {
     assert.equal(AG_GRID_EMPTY_BODY_MIN_HEIGHT, 160);
     const grid = emptyGrid({ bodyHeight: 64 });

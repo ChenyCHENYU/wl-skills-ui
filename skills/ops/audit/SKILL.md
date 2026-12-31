@@ -11,7 +11,7 @@ applyTo: "**"
 
 对目标项目做**完整只读扫描**，产出：
 
-1. 接入完整性报告（I001-I005：tokens/styles/runtime/skills 是否接入）
+1. 静态接入报告（I001-I005 检查 tokens、styles、runtime 入口和依赖版本）
 2. 风格合规报告（按规则、层和组件分组）
 3. 修复优先级（区分已确认的偏差、可复现缺陷、待验证提示与业务保留项）
 
@@ -97,9 +97,11 @@ npx wl-ui scan --target src --vendor element
 |---|---|---|
 | I001 | tokens.css / base.css 已引入 | index.html `<head>` 中有 wl-skills-ui tokens |
 | I002 | styles 预设已引入 | SCSS 入口含 `@use '@agile-team/wl-skills-ui/styles...'` |
-| I003 | runtime preset 已安装 | main.ts 含 `installCommonPreset()` |
-| I004 | skills 已安装 | `.github/instructions/` 或 `.cursor/rules/` 等目录存在 wk-skills 文件 |
-| I005 | package.json 版本 | @agile-team/wl-skills-ui 版本 ≥ 0.3.0 |
+| I003 | runtime 入口 | main.ts 等入口中声明实际导入 |
+| I004 | peer 依赖 | 分开核对 Vue、Element Plus 的项目声明和可读本地版本 |
+| I005 | 组件版本配对 | 对照兼容矩阵核对声明组合与本地安装版本 |
+
+整体结果为 `partial` 时查看标记为 `unverified` 的依赖。包元数据核验的证据边界为本地安装，浏览器实际加载另需验证。
 
 ---
 

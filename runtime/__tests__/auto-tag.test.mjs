@@ -1,9 +1,13 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
 import {
   autoTagTypeByLabel,
   renderAutoTag,
   renderAutoTagByLabel,
+  renderOps,
+  renderDictClassifyTag,
   setDictResolver,
   AUTO_STATUS_RULES,
   AUTO_CLASSIFY_RULES,
@@ -82,6 +86,34 @@ describe("autoTagTypeByLabel 文案语义判色", () => {
     assert.deepEqual(autoTagTypeByLabel("未通过", "status"), { type: "danger", plain: false });
     assert.deepEqual(autoTagTypeByLabel("未启用", "status"), { type: "info", plain: false });
     assert.deepEqual(autoTagTypeByLabel("审核通过", "status"), { type: "success", plain: false });
+  });
+});
+
+describe("可选组件按 Vue 应用隔离", () => {
+  const create = () => createSSRApp({ render: () => renderAutoTagByLabel("已完成", "status") });
+
+  it("优先用当前应用注册的标签，其他应用无需 Element Plus", async () => {
+    const app = create();
+    app.component("ElTag", (props, { slots }) => h("b", { class: props.type }, slots.default()));
+    assert.equal(await renderToString(app), '<b class="success">已完成</b>');
+    const plain = await renderToString(create());
+    assert.match(plain, /el-tag--success el-tag--small el-tag--light/);
+    assert.match(plain, /<span class="el-tag__content">已完成<\/span>/);
+  });
+
+  it("使用真实 ElTag 时默认字典色不触发枚举属性警告", async () => {
+    const { ElTag } = await import("element-plus");
+    const app = createSSRApp({ render: () => renderDictClassifyTag(1, "default-color") });
+    const warnings = [];
+    app.config.warnHandler = (message) => warnings.push(message);
+    app.component("ElTag", ElTag);
+    assert.match(await renderToString(app), /el-tag--plain/);
+    assert.deepEqual(warnings, []);
+  });
+
+  it("未注册图标插件时操作按钮依然包含图标和标题", async () => {
+    const app = createSSRApp({ render: () => renderOps([{ type: "view", onClick() {} }]) });
+    assert.match(await renderToString(app), /title="查看"[^>]*><svg/);
   });
 });
 

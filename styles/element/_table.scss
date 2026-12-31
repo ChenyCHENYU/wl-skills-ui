@@ -2,6 +2,7 @@
 // jh-ui table.scss 表头颜色为硬编码，此处用 CSS 变量覆盖
 
 @use "../scope" as skin;
+@use "./column-center";
 
 html body .el-table {
   // 与 AG Grid 共用克制的行状态层级；只改表格状态 token，

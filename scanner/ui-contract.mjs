@@ -9,12 +9,14 @@ import { basename, extname, isAbsolute, join, relative, resolve } from "node:pat
 import { createCoverageCollector } from "./coverage.mjs";
 import { parseVueSfc } from "./sfc-parser.mjs";
 import { getRules } from "./rules/index.mjs";
+import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
+import { createProjectBoundary } from "./project-boundary.mjs";
 
 export const UI_CONTRACT_SCHEMA = "wl-ui-contract.v1";
 
 const COMPONENTS = [
   { pattern: /<BaseTable\b|<base-table\b/g, family: "table", implementation: "BaseTable" },
-  { pattern: /<el-table\b/g, family: "table", implementation: "ElementTable" },
+  { pattern: /<(?:el-table|ElTable)(?=[\s/>])/g, family: "table", implementation: "ElementTable" },
   { pattern: /<ag-grid(?:-vue3)?\b/g, family: "table", implementation: "AGGrid" },
   { pattern: /<BaseQuery\b|<base-query\b/g, family: "query", implementation: "BaseQuery" },
   { pattern: /<el-form\b/g, family: "form", implementation: "ElementForm" },
@@ -26,6 +28,18 @@ const COMPONENTS = [
   { pattern: /<el-descriptions\b/g, family: "detail", implementation: "ElementDescriptions" },
   { pattern: /<el-pagination\b|<jh-pagination\b/g, family: "pagination", implementation: "Pagination" },
   { pattern: /<el-upload\b/g, family: "upload", implementation: "ElementUpload" },
+];
+
+const ROBOT_COMPONENTS = [
+  { pattern: /<C_Table\b/g, family: "table", implementation: "C_Table" },
+  { pattern: /<(?:MachTable|mach-table)\b/g, family: "table", implementation: "MachTable" },
+  { pattern: /<C_Form\b/g, family: "form", implementation: "C_Form" },
+  { pattern: /<C_FormSearch\b/g, family: "query", implementation: "C_FormSearch" },
+  { pattern: /<C_FormModal\b/g, family: "dialog", implementation: "C_FormModal" },
+  { pattern: /<(?:NModal|n-modal)\b/g, family: "dialog", implementation: "NModal" },
+  { pattern: /<(?:NDrawer|n-drawer)\b/g, family: "drawer", implementation: "NDrawer" },
+  { pattern: /<(?:NGrid|n-grid)\b/g, family: "layout", implementation: "NGrid" },
+  { pattern: /<C_ActionBar\b/g, family: "toolbar", implementation: "C_ActionBar" },
 ];
 
 const ACTION_SEMANTICS = [
@@ -87,8 +101,8 @@ function componentCapabilities(family, template) {
   return uniqueSorted(capabilities);
 }
 
-function extractComponents(template) {
-  return COMPONENTS.map((definition) => ({
+function extractComponents(template, definitions) {
+  return definitions.map((definition) => ({
     family: definition.family,
     implementation: definition.implementation,
     count: countMatches(template, definition.pattern),
@@ -100,14 +114,15 @@ function actionLocation(template, index) {
   const prefix = template.slice(Math.max(0, index - 800), index).toLowerCase();
   if (/(toolbar|operation-bar|table-tools|base-toolbar)[^<]*$/.test(prefix)) return "toolbar";
   if (/<el-dialog\b[\s\S]*$/i.test(prefix)) return "dialog";
-  if (/<el-table-column\b[\s\S]*$/i.test(prefix)) return "table-row";
+  if (/<(?:el-table-column|ElTableColumn)\b[\s\S]*$/i.test(prefix)) return "table-row";
   if (/<el-form\b[\s\S]*$/i.test(prefix)) return "form";
   return "page";
 }
 
-function extractActions(template) {
+function extractActions(template, robot) {
   const actions = [];
-  const buttons = /<(?:el-button|ElButton)\b([^>]*)>([\s\S]*?)<\/(?:el-button|ElButton)>/g;
+  const buttons = robot ? /<(?:NButton|n-button)\b([^>]*)>([\s\S]*?)<\/(?:NButton|n-button)>/g
+    : /<(?:el-button|ElButton)\b([^>]*)>([\s\S]*?)<\/(?:el-button|ElButton)>/g;
   let match;
   while ((match = buttons.exec(template)) !== null) {
     const evidence = `${match[1]} ${match[2]}`.replace(/<[^>]+>/g, " ");
@@ -118,7 +133,8 @@ function extractActions(template) {
       semantic,
       location: actionLocation(template, match.index),
       size: /\bsize\s*=\s*["']small["']/.test(match[1]) ? "small" : "unspecified",
-      icon: /\b(?:icon|:icon)\s*=|<el-icon\b|<ElIcon\b/.test(match[0]),
+      icon: robot ? /(?:#icon\b|v-slot:icon\b|render-?icon\s*=)/i.test(match[0])
+        : /\b(?:icon|:icon)\s*=|<el-icon\b|<ElIcon\b/.test(match[0]),
     });
   }
   return actions;
@@ -128,7 +144,7 @@ function inferRegions(template, coverage) {
   const regions = [];
   if (/<BaseQuery\b|<base-query\b|<el-form\b/.test(template)) regions.push("query");
   if (/<BaseToolbar\b|<base-toolbar\b|toolbar|operation-bar|table-tools/i.test(template)) regions.push("toolbar");
-  if (/<BaseTable\b|<base-table\b|<el-table\b|<ag-grid/i.test(template)) regions.push("table");
+  if (/<BaseTable\b|<base-table\b|<(?:el-table|ElTable)(?=[\s/>])|<ag-grid/i.test(template)) regions.push("table");
   if (/<el-pagination\b|<jh-pagination\b|\bpagination\b/i.test(template)) regions.push("pagination");
   if (/<el-dialog\b/.test(template)) regions.push("dialog");
   if (/<el-drawer\b/.test(template)) regions.push("drawer");
@@ -145,15 +161,15 @@ function inferLayout(coverage, regions) {
   return "component-page";
 }
 
-function observedRules(parsed) {
+function observedRules(parsed, rules) {
   const ids = [];
-  for (const rule of getRules()) {
+  for (const rule of rules) {
     if (typeof rule.check === "function") {
-      ids.push(...rule.check(parsed.template.text, "contract.vue", parsed.template.lineOffset).map((issue) => issue.rule));
+      ids.push(...rule.check(parsed.template.text, "contract.vue", parsed.template.lineOffset, { parsed }).map((issue) => issue.rule));
     }
     for (const style of parsed.styles) {
       if (typeof rule.checkStyle === "function") {
-        ids.push(...rule.checkStyle(style.text, "contract.vue", style.lineOffset).map((issue) => issue.rule));
+        ids.push(...rule.checkStyle(style.text, "contract.vue", style.lineOffset, style).map((issue) => issue.rule));
       }
     }
     for (const script of parsed.scripts) {
@@ -167,7 +183,7 @@ function observedRules(parsed) {
 
 function requiredRules(template, components, actions) {
   const required = [];
-  if (components.some((item) => item.family === "table")) required.push("R001", "R002");
+  if (components.some((item) => item.family === "table")) required.push("R001", "R002", "R014");
   if (actions.length > 0) required.push("R005", "R041");
   if (/<el-(?:input|select|date-picker|time-picker)\b/.test(template)) required.push("R006");
   if (/<el-(?:date-picker|time-picker)\b/.test(template)) required.push("R007", "R042");
@@ -218,6 +234,7 @@ export function extractUiContract({
   mode = "native",
   parser = "auto",
   projectRoot = process.cwd(),
+  profile: profileId,
   scenario,
 }) {
   if (!content) throw new Error("extractUiContract 需要 Vue SFC content");
@@ -231,9 +248,12 @@ export function extractUiContract({
   collector.addFile(basename(filename), parsed.template.text, content);
   const coverage = collector.result();
   const resolvedScenario = scenario || coverage.businessScenarios[0] || "general";
-  const components = extractComponents(parsed.template.text);
-  const actions = extractActions(parsed.template.text);
-  const regions = inferRegions(parsed.template.text, coverage);
+  const { profile } = resolveProjectProfile({ projectRoot, profile: profileId });
+  const robot = profile.id === "robot-admin";
+  const rules = getRules({ projectRoot, profile: profile.id });
+  const components = extractComponents(parsed.template.text, robot ? ROBOT_COMPONENTS : COMPONENTS);
+  const actions = extractActions(parsed.template.text, robot);
+  const regions = robot ? uniqueSorted(components.map(c => c.family)) : inferRegions(parsed.template.text, coverage);
   const constraints = [];
   if (components.some((item) => item.family === "table")) constraints.push("default-table-axis-center");
   if (actions.length > 0) constraints.push("small-icon-actions");
@@ -241,7 +261,8 @@ export function extractUiContract({
 
   const contract = {
     schema: UI_CONTRACT_SCHEMA,
-    id: id || `${domain}.${resolvedScenario}.${mode}`,
+    id: id || `${domain}.${resolvedScenario}.${robot ? profile.id : mode}`,
+    ...(robot ? { profile: profile.id } : {}),
     visibility: "project-private",
     domain,
     scenario: resolvedScenario,
@@ -258,17 +279,18 @@ export function extractUiContract({
     components,
     actions,
     rules: {
-      required: requiredRules(parsed.template.text, components, actions),
-      observed: observedRules(parsed),
+      required: robot ? rules.map(rule => rule.id) : requiredRules(parsed.template.text, components, actions),
+      observed: observedRules(parsed, rules),
     },
-    tokens: tokensFrom(parsed),
-    constraints: uniqueSorted(constraints),
+    tokens: robot ? [] : tokensFrom(parsed),
+    constraints: robot ? [] : uniqueSorted(constraints),
   };
   return { ...contract, fingerprint: fingerprintUiContract(contract) };
 }
 
 export function extractUiContractFromFile(path, options = {}) {
   const absolutePath = resolve(path);
+  createProjectBoundary(options.projectRoot || process.cwd()).includes(absolutePath, { explicit: true });
   return extractUiContract({
     ...options,
     content: readFileSync(absolutePath, "utf8"),
@@ -337,6 +359,7 @@ function similarity(query, candidate) {
 
 export function matchUiContracts(query, candidates, { limit = 5 } = {}) {
   return candidates
+    .filter(candidate => candidate.profile === query.profile)
     .map((candidate) => ({
       id: candidate.id,
       domain: candidate.domain,

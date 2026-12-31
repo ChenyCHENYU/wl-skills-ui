@@ -18,6 +18,7 @@ const jsonc = require(path.join(packageRoot, "bin/shared-jsonc.cjs"));
 const roots = [];
 const matrix = [
   ["codex", ".codex/config.toml", "toml", ["mcp_servers"]],
+  ["gemini", ".gemini/settings.json", "jsonc", ["mcpServers"]],
   ["zcode", ".zcode/config.json", "jsonc", ["mcp", "servers"]],
   ["kilo", ".kilo/kilo.jsonc", "jsonc", ["mcp"]],
   ["copilot", ".mcp.json", "jsonc", ["mcpServers"]],
@@ -38,7 +39,7 @@ function read(root, rel) { return fs.readFileSync(path.join(root, rel), "utf8");
 function manifest(root) { return JSON.parse(read(root, manifestPath)); }
 function run(root, args, expected = 0, preload) {
   const install = ["init", "update"].includes(args[0]);
-  const result = spawnSync(process.execPath, [...(preload ? ["--require", preload] : []), cli, ...args, ...(install && true ? ["--skills-only"] : []), "--project", root], { cwd: root, encoding: "utf8", timeout: 30000 });
+  const result = spawnSync(process.execPath, [...(preload ? ["--require", preload] : []), cli, ...args, ...(install ? ["--skills-only"] : []), "--project", root], { cwd: root, encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, expected, result.stderr || result.stdout);
   return result;
 }
@@ -61,7 +62,8 @@ afterEach(() => roots.splice(0).forEach((root) => fs.rmSync(root, { recursive: t
 
 for (const [host, rel, kind, container] of matrix) {
   test(`native MCP selects only ${host} and diagnoses real content`, () => {
-    const root = project(); run(root, ["init", "--hosts", host, "--mcp"]);
+    const root = project(); const installed = run(root, ["init", "--hosts", host]);
+    assert.match(installed.stdout, new RegExp(`MCP ${host}.*configured.*连接未验证`));
     assert.deepEqual(Object.keys(manifest(root).managedMcp.records), [rel]);
     for (const candidate of new Set(matrix.map((item) => item[1]))) assert.equal(fs.existsSync(path.join(root, candidate)), candidate === rel);
     const document = format.document(read(root, rel), kind, rel);
@@ -134,7 +136,7 @@ for (const action of ["init", "update", "clean"]) {
 }
 
 test("generated launch works from a foreign cwd and routes against WL_PROJECT_ROOT", () => {
-  const root = project(); const foreign = project(); run(root, ["init", "--hosts", "codex", "--mcp"]);
+  const root = project(); const foreign = project(); run(root, ["init"]);
   const parsed = format.document(read(root, ".codex/config.toml"), "toml", ".codex/config.toml");
   const launch = parsed.mcp_servers[serverKey];
   const input = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wl_ui_route", arguments: { task: "统一表格视觉" } } };
@@ -142,6 +144,34 @@ test("generated launch works from a foreign cwd and routes against WL_PROJECT_RO
   assert.equal(called.status, 0, called.stderr);
   const response = JSON.parse(called.stdout.trim()); const result = response.result.structuredContent;
   assert.equal(result.scope.projectRoot, fs.realpathSync(root)); assert.equal(result.scope.status, "applicable"); assert.equal(result.ready, true);
+  assert.equal(fs.existsSync(path.join(foreign, ".wl-skills")), false);
+});
+
+test("Gemini 默认配置可直接启动，保留项目自有配置且不回显其他服务，任务与失败回执一致", () => {
+  const root = project(), foreign = project();
+  const target = "src/Form.vue", runId = "gemini-mcp-check";
+  put(root, target, "<template><el-button>新增</el-button></template>");
+  const rel = ".gemini/settings.json", team = { command: "team-private-bin", env: { KEY: "team-private-value" } };
+  put(root, rel, JSON.stringify({ mcpServers: { "team-private-server": team } }));
+  for (const result of [run(root, ["init", "--hosts", "gemini"]), run(root, ["doctor"])]) {
+    assert.doesNotMatch(result.stdout + result.stderr, /team-private/);
+  }
+  const servers = JSON.parse(read(root, rel)).mcpServers;
+  assert.deepEqual(servers["team-private-server"], team);
+  const launch = servers[serverKey];
+  const call = (name, args) => {
+    const input = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { runId, ...args } } };
+    const called = spawnSync(launch.command, launch.args, { cwd: foreign, env: { ...process.env, ...launch.env }, input: JSON.stringify(input) + "\n", encoding: "utf8", timeout: 30000 });
+    assert.equal(called.status, 0, called.stderr);
+    const { structuredContent: result } = JSON.parse(called.stdout).result;
+    assert.equal(result.runId, runId);
+    return result;
+  };
+  assert.equal(call("wl_ui_task", { task: "检查当前 Vue 代码", targets: [target] }).ready, true);
+  assert.equal(call("wl_ui_scan", { target, output: "summary" }).validationStatus, "failed");
+  const status = call("wl_ui_status", {});
+  assert.equal(status.executionStatus, "completed");
+  assert.equal(status.validationStatus, "failed");
   assert.equal(fs.existsSync(path.join(foreign, ".wl-skills")), false);
 });
 
@@ -165,7 +195,7 @@ test("Copilot reuses an existing VS Code config without creating a competing roo
 
 
 test("legacy node evidence migrates to managedMcp without a second cleanup owner", () => {
-  const root = project(); run(root, ["init", "--hosts", "codex"]);
+  const root = project(); run(root, ["init", "--hosts", "codex", "--no-mcp"]);
   const rel = ".mcp.json";
   const value = { command: "node", args: ["node_modules/" + packageName + "/mcp/server.js"] };
   const original = `{\n // team connection\n "mcpServers":{"team":{"command":"team"},"${serverKey}":${JSON.stringify(value)}}\n}\n`;

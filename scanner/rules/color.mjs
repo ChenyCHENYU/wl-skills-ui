@@ -1,118 +1,81 @@
 /** scanner/rules/color.mjs — 颜色 Token 规则：R016 R017 R018 */
-import { lineOf, issue, TOKEN_MAP } from "./_shared.mjs";
+import { lineOf, issue } from "./_shared.mjs";
+import { legacyColors } from "../theme-colors.mjs";
+
+export function* templateColors(template) {
+  // 每个属性只读取一次，避免 :style 同时命中 style。按颜色值在原模板中的位置定位。
+  const tags = /<!--[\s\S]*?-->|<[a-zA-Z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
+  const attributes = /\s([^\s"'<=>/]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/dg;
+  for (const tag of template.matchAll(tags)) {
+    if (tag[0].startsWith("<!--") || !tag[0].includes("#")) continue;
+    for (const attr of tag[0].matchAll(attributes)) {
+      if (!/\b(?:color|style)$/.test(attr[1])) continue;
+      const valueOffset = tag.index + attr.indices[2][0];
+      for (const match of attr[2].matchAll(/(?:url|var)\([^)]*\)|#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
+        if (!match[0].startsWith("#")) continue;
+        const hex = match[0].toLowerCase();
+        yield { hex, index: valueOffset + match.index, attribute: attr[1] };
+      }
+    }
+  }
+}
+
+// 仅扫描声明值。CSS 选择器、注释、url 片段及 var 回退值不能作为可替换色值。
+export function* styleColors(text) {
+  const tokens = /\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:url|var)\([^)]*\)|[{};:]|#[0-9a-f]{3}(?:[0-9a-f]{3})?\b/gi;
+  let value = false;
+  for (const match of text.matchAll(tokens)) {
+    const token = match[0];
+    if (token.length === 1) value = token === ":";
+    if (value && token.startsWith("#")) yield { index: match.index, hex: token.toLowerCase() };
+  }
+}
+
+function findings(text, file, offset, rule, matches, colors) {
+  const issues = [];
+  const location = { R016: "<style> 块", R017: "template 内", R018: "<script> 块" }[rule];
+  for (const { index, hex } of matches) {
+    const hit = colors.lookup(hex);
+    if (!hit) continue;
+    const suggestion = rule === "R018"
+      ? `按 ${hit.replacement} 对应的主题色更新图表常量（CHART_COLORS），不要直接向 Canvas 传 CSS 变量。`
+      : `将 "${hex}" 替换为 ${hit.replacement}`;
+    const result = issue(file, lineOf(text, index, offset), rule, "style", "warning",
+      `${location}硬编码颜色 "${hex}"，应使用主题令牌`, hit.review || suggestion);
+    if (hit.review) Object.assign(result, { manualReview: true, fixable: false });
+    issues.push(result);
+  }
+  return issues;
+}
+
+function* scriptColors(text) {
+  for (const line of text.matchAll(/^.+$/gm)) {
+    if (/^\s*(\/\/|\*|\/\*)/.test(line[0])) continue;
+    for (const match of line[0].matchAll(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
+      yield { index: line.index + match.index, hex: match[0].toLowerCase() };
+    }
+  }
+}
 
 export const colorRules = [
-  // R016: <style> 块硬编码 hex
   {
     id: "R016",
-    category: "style",
-    severity: "warning",
-    name: "<style> 块存在硬编码 hex 颜色（应替换为 CSS Token 变量）",
-    check() {
-      return [];
-    },
-    checkStyle(styleBlock, file, lineOffset = 0) {
-      const issues = [];
-      styleBlock.split("\n").forEach((line, idx) => {
-        if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
-        const hexPattern = /#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g;
-        let m;
-        while ((m = hexPattern.exec(line)) !== null) {
-          const hex = m[0].toLowerCase();
-          const suggested = TOKEN_MAP[hex];
-          if (suggested)
-            issues.push(
-              issue(
-                file,
-                lineOffset + idx + 1,
-                "R016",
-                "style",
-                "warning",
-                `<style> 块硬编码颜色 "${hex}"，应使用 CSS Token`,
-                `将 "${hex}" 替换为 ${suggested}`,
-              ),
-            );
-        }
-      });
-      return issues;
+    check() { return []; },
+    checkStyle(text, file, offset = 0, { colors = legacyColors } = {}) {
+      return findings(text, file, offset, "R016", styleColors(text), colors);
     },
   },
-
-  // R017: <template> 内硬编码 hex
   {
     id: "R017",
-    category: "style",
-    severity: "warning",
-    name: "<template> 块存在硬编码 hex 颜色（应替换为 CSS Token 变量）",
-    check(template, file, lineOffset) {
-      const issues = [];
-      const patterns = [
-        /\bcolor\s*=\s*"(#[0-9a-fA-F]{3,8})"/g,
-        /\bcolor\s*=\s*'(#[0-9a-fA-F]{3,8})'/g,
-        /:style\s*=\s*"[^"]*?(#[0-9a-fA-F]{3,8})[^"]*?"/g,
-        /\bstyle\s*=\s*"[^"]*?(#[0-9a-fA-F]{3,8})[^"]*?"/g,
-      ];
-      for (const p of patterns) {
-        let m;
-        while ((m = p.exec(template)) !== null) {
-          const hex = m[1].toLowerCase();
-          const suggested = TOKEN_MAP[hex];
-          if (suggested)
-            issues.push(
-              issue(
-                file,
-                lineOf(template, m.index, lineOffset),
-                "R017",
-                "style",
-                "warning",
-                `template 内硬编码颜色 "${hex}"，应使用 CSS Token`,
-                `将 "${hex}" 替换为 ${suggested}`,
-              ),
-            );
-        }
-      }
-      return issues;
+    check(text, file, offset = 0, { colors = legacyColors } = {}) {
+      return text.includes("#") ? findings(text, file, offset, "R017", templateColors(text), colors) : [];
     },
   },
-
-  // R018: <script> 块硬编码 hex（ECharts 等）
   {
     id: "R018",
-    category: "style",
-    severity: "warning",
-    name: "<script> 块存在硬编码 hex 颜色（ECharts/inline 配色应统一项目色系）",
-    check() {
-      return [];
-    },
-    checkScript(scriptBlock, file, lineOffset = 0) {
-      const SCRIPT_TOKEN_MAP = {
-        ...TOKEN_MAP,
-        "#409eff": "var(--el-color-primary) / CHART_COLORS.primary",
-        "#4368ff": "var(--el-color-primary)",
-      };
-      const issues = [];
-      scriptBlock.split("\n").forEach((line, idx) => {
-        if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
-        const hexPattern = /#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g;
-        let m;
-        while ((m = hexPattern.exec(line)) !== null) {
-          const hex = m[0].toLowerCase();
-          const suggested = SCRIPT_TOKEN_MAP[hex];
-          if (suggested)
-            issues.push(
-              issue(
-                file,
-                lineOffset + idx + 1,
-                "R018",
-                "style",
-                "warning",
-                `<script> 块硬编码颜色 "${hex}"，应改用项目色系常量`,
-                `${hex} → ${suggested}（建议统一使用 src/util/chart-colors.ts CHART_COLORS）`,
-              ),
-            );
-        }
-      });
-      return issues;
+    check() { return []; },
+    checkScript(text, file, offset = 0, { colors = legacyColors } = {}) {
+      return findings(text, file, offset, "R018", scriptColors(text), colors);
     },
   },
 ];

@@ -32,8 +32,8 @@ import { scannerCommands, SCANNER_OPTIONS } from "../bin/cli-catalog.mjs";
 import { expandRuleSelector, selectRuleCallbacks } from "./rule-selector.mjs";
 import { getRules } from "./rules/index.mjs";
 import { generateReport } from "./report.mjs";
-import { checkIntegration } from "./integration.mjs";
-import { runFix } from "./fix.mjs";
+import { checkIntegration, integrationCheckDisplay } from "./integration.mjs";
+import { describeFixPreview, runFix } from "./fix.mjs";
 import { recommendFlows } from "./coverage.mjs";
 import {
   listSnapshots,
@@ -42,11 +42,10 @@ import {
   cleanSnapshots,
 } from "./snapshot.mjs";
 import { loadExemptConfig } from "./exempt.mjs";
-import { collectChangedVueFiles } from "./changed.mjs";
 import { SFC_PARSER_MODES } from "./sfc-parser.mjs";
 import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
-import { scanFiles, sourceExtensions } from "./engine.mjs";
-import { beginUiCheck, finishUiCheck, scanFacts, integrationFacts, core } from "../bin/task-integration.mjs";
+import { collectChangedScanScope, scanFiles } from "./engine.mjs";
+import { beginUiCheck, finishUiCheck, fixPreviewFacts, scanFacts, integrationFacts, resolveCheckProfile, core } from "../bin/task-integration.mjs";
 
 const args = process.argv.slice(2);
 const SUBCOMMANDS = new Set(scannerCommands().map((command) => command.name));
@@ -79,12 +78,14 @@ if (!SFC_PARSER_MODES.includes(values.parser)) {
   process.exit(1);
 }
 
+const recordsCheck = ["scan", "audit", "check", "all", "fix"].includes(subcommand);
 let profileResolution;
 try {
-  profileResolution = resolveProjectProfile({
+  profileResolution = (recordsCheck ? resolveCheckProfile : resolveProjectProfile)({
     projectRoot: values.project,
     profile: values.profile || undefined,
     mode: values.mode || undefined,
+    runId: values["run-id"],
   });
 } catch (error) {
   console.error(`[wl-scan] ${error.message}`);
@@ -107,14 +108,16 @@ function runScan(
   targetDir,
   excludeDirs,
   exemptConfig,
-  fileFilter = null,
+  changedScope = null,
   scanOptions = {},
 ) {
   return scanFiles({
     targetDir,
     excludeDirs,
     exemptConfig,
-    fileFilter,
+    fileFilter: changedScope?.files,
+    projectBoundary: changedScope?.projectBoundary,
+    layoutOnly: changedScope?.layoutOnly,
     parser: scanOptions.parser || values.parser,
     projectRoot: scanOptions.projectRoot || process.cwd(),
     rules,
@@ -159,30 +162,40 @@ function applyFilters(issues) {
 
 // ── 子命令分发 ──────────────────────────────────────────────────────────
 const excludeDirs = values.exclude.split(",").map((s) => s.trim());
-const execution = ["scan", "audit", "check", "all", "fix"].includes(subcommand)
-  ? beginUiCheck(resolve(values.project), [subcommand === "check" ? "." : values.target], subcommand, values["run-id"])
-  : null;
+let execution;
+try {
+  if (recordsCheck) {
+    execution = beginUiCheck(resolve(values.project), [subcommand === "check" ? "." : values.target], subcommand, values["run-id"],
+      { applyFix: subcommand === "fix" && !values["dry-run"], profile: activeProfile.id, profileSource: profileResolution.source });
+  }
+} catch (error) {
+  console.error(`[wl-scan] ${error.message}`);
+  process.exit(1);
+}
 let executionEvidence;
 function recordUiFacts(facts) {
   executionEvidence = finishUiCheck(execution, facts);
-  console.error(core.formatStatus(core.readStatus(execution.opts)));
-  return executionEvidence;
+  const status = core.readStatus({ ...execution.opts, runId: executionEvidence.runId });
+  console.error(core.formatStatus(status));
+  return subcommand === "fix" ? { ...executionEvidence, taskValidationStatus: status.validationStatus,
+    pendingChecks: status.pendingChecks } : executionEvidence;
 }
 process.once("exit", (code) => {
   if (execution && !executionEvidence) recordUiFacts({ exitCode: code, validationStatus: "unverified", checks: [], summary: { reason: "Command stopped before checks completed" } });
 });
 let latestChangedInfo = null;
 
-function changedFileFilter(projectRoot, targetDir) {
+function changedScanScope(projectRoot, targetDir) {
   if (!values.changed) {
     latestChangedInfo = { requested: false, fallback: false };
     return null;
   }
-  const result = collectChangedVueFiles({
+  const result = collectChangedScanScope({
     projectRoot,
     targetDir,
     base: values.base,
-    extensions: sourceExtensions(rules),
+    rules,
+    excludeDirs,
   });
   if (result.fallback) {
     latestChangedInfo = {
@@ -203,30 +216,36 @@ function changedFileFilter(projectRoot, targetDir) {
     fallback: false,
     files: result.files.size,
     base: values.base,
+    ...(result.layoutImpact ? { layoutImpact: result.layoutImpact } : {}),
   };
-  console.error(`[wl-scan] 增量模式：扫描 ${result.files.size} 个当前所选规则支持的变更源码文件`);
-  return result.files;
+  console.error(`[wl-scan] 增量模式：扫描 ${result.files.size} 个文件`);
+  if (result.layoutImpact) console.error(`[wl-scan] R046 样式影响：${result.layoutImpact.componentCount} 个组件，${result.layoutImpact.pageCount} 个引用页面`);
+  if (result.layoutImpact?.unresolvedCount) console.error(`[wl-scan] R046 待确认：${result.layoutImpact.unresolvedCount} 个样式变更无法静态定位受影响页面。${result.layoutImpact.next}`);
+  return result;
 }
 
 if (subcommand === "init") {
+  if (activeProfile.mode === "audit") {
+    console.log(`# ${activeProfile.id} 静态审计\n\n${activeProfile.description}\n\nbun run wl-ui check --project .\nbun run wl-ui scan --target src --output summary`);
+    process.exit(0);
+  }
   console.log(`# wl-skills-ui 接入指引
 
-1. 安装依赖：
-   pnpm add @agile-team/wl-skills-ui
+安装后按部署方式二选一。基座已装载主题时，子应用直接继承。
 
-2. 在 index.html <head> 最先加载 tokens.css：
-   <link rel="stylesheet" href="/node_modules/@agile-team/wl-skills-ui/design/tokens/base.css" />
+原生接入（新项目）
+   由基座在入口调用一次，默认使用 base。
+   import { installDesignSystem } from '@agile-team/wl-skills-ui/theme';
+   const design = installDesignSystem();
+   需要切换时调用 design.setTheme('walsin')。固定主题也可改用 /theme/base.css。
 
-3. 在全局 SCSS 入口（如 src/assets/style/main.scss）追加：
+兼容接入（旧项目）
+   全局 SCSS 预设自带令牌，保留现有接入时无需重复引入。
    @use '@agile-team/wl-skills-ui/${activeProfile.stylePreset}' as *;
-
-4. 在 src/main.ts 中安装 Profile 对应的包级保护：
    import '@agile-team/wl-skills-ui/${activeProfile.runtimePreset}';
+   以上旧入口不能与原生主题同时装载。
 
-5. 业务列定义改用 defineColumns：
-   import { defineColumns, renderOps } from '@agile-team/wl-skills-ui/runtime';
-
-6. 验证：
+检查入口和页面
    npx wl-ui check --project .
    npx wl-ui scan --target src --profile ${activeProfile.id} --output summary
 `);
@@ -237,14 +256,14 @@ if (subcommand === "check") {
   const projectRoot = resolve(values.project);
   // 严格校验只认显式声明的 profile（--profile / .wl-ui-profile.json /
   // 安装清单）；依赖自动识别仅用于建议口径，保证升级不把存量绿灯判红。
-  const enforcedProfile = profileResolution.explicit ? activeProfile : null;
-  const checks = checkIntegration(projectRoot, enforcedProfile);
+  const checks = checkIntegration(projectRoot, profileResolution);
   const evidence = recordUiFacts(integrationFacts(checks, values["fail-on-error"] && checks.some((check) => !check.ok && check.severity === "error") ? 1 : 0));
   if (values.output === "json") {
     console.log(
       JSON.stringify(
         {
           projectRoot,
+          runtimeLoadVerified: false,
           profile: {
             id: activeProfile.id,
             source: profileResolution.source,
@@ -258,18 +277,20 @@ if (subcommand === "check") {
       ),
     );
   } else {
-    console.log(`# wl-skills-ui 接入完整性检查\n`);
+    console.log(`# wl-skills-ui 静态接入检查\n`);
     console.log(`项目根目录：${projectRoot}\n`);
-    if (!profileResolution.explicit) {
+    if (activeProfile.mode === "audit") {
+      console.log(`${activeProfile.id} · ${activeProfile.description}\n`);
+    } else if (!profileResolution.explicit) {
       console.log(
         `ℹ️ 未显式声明 profile（当前按 ${activeProfile.id} 自动识别）。使用兼容口径校验；` +
           `如需严格校验请创建 .wl-ui-profile.json 或 npx wl-ui init --profile <id>。\n`,
       );
     }
     for (const c of checks) {
-      const icon = c.ok ? "✅" : c.severity === "error" ? "❌" : "⚠️";
+      const [icon] = integrationCheckDisplay(c);
       console.log(`${icon} ${c.id} — ${c.description}`);
-      if (!c.ok && c.suggestion) console.log(`   → ${c.suggestion}`);
+      if (c.suggestion) console.log(`   → ${c.suggestion}`);
     }
   }
   const hasError = checks.some((c) => !c.ok && c.severity === "error");
@@ -431,11 +452,41 @@ if (subcommand === "fix") {
     console.error(`[wl-scan] ${error.message}`);
     process.exit(1);
   }
+  // Separate the intentional write from the read-only scan. The latter must
+  // snapshot the new source and can replace only the files and rules it checks.
+  if (!values["dry-run"]) {
+    const write = execution;
+    execution = null;
+    const saved = finishUiCheck(write, { exitCode: 0, validationStatus: "unverified", checks: [], checkedFiles: [],
+      summary: { totalChanges: result.totalChanges, planHash: result.planHash, snapshotId: result.snapshotId } });
+    execution = beginUiCheck(projectRoot, [values.target], "scan", saved.runId,
+      { profile: activeProfile.id, profileSource: profileResolution.source });
+    if (execution.handle.record.planEventId !== write.handle.record.planEventId) {
+      console.error("[wl-scan] 修复后任务步骤已改变，请核对本次写入目标并重新扫描。");
+      process.exit(1);
+    }
+  }
+  const verification = runScan(
+    targetDir,
+    excludeDirs,
+    loadExemptConfig(projectRoot, values.exempt || undefined),
+    null,
+    { parser: values.parser, projectRoot },
+  );
+  const remaining = applyFilters(verification.allIssues);
+  const remainingErrors = remaining.filter((issue) => issue.severity === "error");
+  const exitCode = values["fail-on-error"] && remainingErrors.length > 0 ? 1 : 0;
+  const preview = values["dry-run"] ? describeFixPreview(result, verification, remaining) : null;
+  const facts = preview ? fixPreviewFacts(preview, verification, exitCode) : { ...scanFacts(verification, remaining), exitCode };
+  if (!preview) facts.summary.afterFix = { planHash: result.planHash, totalChanges: result.totalChanges };
+  const evidence = recordUiFacts(facts);
   if (values.output !== "json") {
-    const mode = values["dry-run"] ? "[DRY-RUN] " : "";
-    console.log(
-      `${mode}扫描 ${result.totalFiles} 个文件，修改 ${result.changedFiles.length} 个文件，共 ${result.totalChanges} 处改动：`,
-    );
+    if (preview) {
+      console.log(`[DRY-RUN] 已检查 ${preview.checkedFiles} 个文件。${preview.message}`);
+      if (preview.status === "fixable") console.log("应用时保持相同目标与规则，使用下方计划哈希。");
+    } else {
+      console.log(`扫描 ${result.totalFiles} 个文件，修改 ${result.changedFiles.length} 个文件，共 ${result.totalChanges} 处改动：`);
+    }
     for (const { file, changes } of result.changedFiles.sort((a, b) =>
       a.file.localeCompare(b.file),
     )) {
@@ -447,52 +498,38 @@ if (subcommand === "fix") {
         `   回退命令: npx wl-scan snapshot rollback --id ${result.snapshotId}`,
       );
     }
-    if (values["dry-run"])
-      console.log(
-        `\n[DRY-RUN 模式] 未实际写入文件。去掉 --dry-run 后重新运行即可应用。`,
-      );
-    console.log(`\n修复计划哈希: ${result.planHash}`);
+    if (!preview || preview.status === "fixable") console.log(`\n修复计划哈希: ${result.planHash}`);
     console.log(`Profile: ${result.profile}`);
   }
-  const verification = runScan(
-    targetDir,
-    excludeDirs,
-    loadExemptConfig(projectRoot, values.exempt || undefined),
-    null,
-    { parser: values.parser, projectRoot },
-  );
-  const remaining = applyFilters(verification.allIssues);
-  const remainingErrors = remaining.filter((issue) => issue.severity === "error");
-  const evidence = recordUiFacts({ ...scanFacts(verification, remaining), exitCode: values["fail-on-error"] && remainingErrors.length > 0 ? 1 : 0 });
   if (values.output === "json") {
     console.log(
       JSON.stringify(
         {
           ...result,
           ...evidence,
+          ...(preview ? { preview } : {}),
           verification: {
             remaining: remaining.length,
             errors: remainingErrors.length,
+            phase: preview ? "before-fix" : "after-fix",
           },
         },
         null,
         2,
       ),
     );
-  } else {
-    console.log(`\n复检：剩余 ${remaining.length} 项，其中 error ${remainingErrors.length} 项。`);
+  } else if (!preview) {
+    console.log(`\n所选范围复检后剩余 ${remaining.length} 项，其中 error ${remainingErrors.length} 项。`);
+    if (evidence.pendingChecks.length) console.log("本次任务仍待检查 " + evidence.pendingChecks.join("、") + "，请沿用同一 runId 补验。");
   }
-  process.exit(values["fail-on-error"] && remainingErrors.length > 0 ? 1 : 0);
+  process.exit(exitCode);
 }
 
 if (subcommand === "all") {
   const projectRoot = resolve(values.project);
   const targetDir = resolveTarget(projectRoot, values.target);
   // 与 check 同口径：仅显式声明的 profile 驱动严格接入校验。
-  const integration = checkIntegration(
-    projectRoot,
-    profileResolution.explicit ? activeProfile : null,
-  );
+  const integration = checkIntegration(projectRoot, profileResolution);
   const exemptConfig = loadExemptConfig(
     projectRoot,
     values.exempt || undefined,
@@ -510,7 +547,7 @@ if (subcommand === "all") {
       targetDir,
       excludeDirs,
       exemptConfig,
-      changedFileFilter(projectRoot, targetDir),
+      changedScanScope(projectRoot, targetDir),
       { parser: values.parser, projectRoot },
     );
   const filtered = applyFilters(allIssues);
@@ -519,7 +556,7 @@ if (subcommand === "all") {
     coverage,
     profile: activeProfile,
   });
-  const scanResult = { fileCount, exemptFileCount, ruleExecutions, parsing, checkedFiles };
+  const scanResult = { fileCount, exemptFileCount, ruleExecutions, parsing, checkedFiles, changed: latestChangedInfo };
   const facts = scanFacts(scanResult, filtered);
   facts.checks.push(...integrationFacts(integration).checks);
   const evidence = recordUiFacts({ ...facts, exitCode: values["fail-on-error"] && (filtered.some((issue) => issue.severity === "error") || integration.some((check) => !check.ok && check.severity === "error")) ? 1 : 0 });
@@ -571,7 +608,7 @@ if (subcommand === "all") {
       targetDir,
       excludeDirs,
       exemptConfig,
-      changedFileFilter(projectRoot, targetDir),
+      changedScanScope(projectRoot, targetDir),
       { parser: values.parser, projectRoot },
     );
   const filtered = applyFilters(allIssues);
@@ -580,7 +617,7 @@ if (subcommand === "all") {
     coverage,
     profile: activeProfile,
   });
-  const evidence = recordUiFacts({ ...scanFacts({ fileCount, exemptFileCount, ruleExecutions, parsing, checkedFiles }, filtered), exitCode: values["fail-on-error"] && filtered.some((issue) => issue.severity === "error") ? 1 : 0 });
+  const evidence = recordUiFacts({ ...scanFacts({ fileCount, exemptFileCount, ruleExecutions, parsing, checkedFiles, changed: latestChangedInfo }, filtered), exitCode: values["fail-on-error"] && filtered.some((issue) => issue.severity === "error") ? 1 : 0 });
   const report = generateReport(filtered, fileCount, values.output, {
     execution: evidence,
     exemptFileCount,

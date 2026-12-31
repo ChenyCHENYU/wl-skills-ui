@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import Ajv from "ajv/dist/2020.js";
 import {
   extractUiContract,
   matchUiContracts,
@@ -27,6 +29,23 @@ const privateEndpoint = "/api/internal/orders"
 </style>`;
 
 describe("ui-contract 脱敏 JSON", () => {
+  it("三种公开 Token 均能从页面提取并通过发布的 JSON Schema", () => {
+    const schema = JSON.parse(readFileSync(new URL("../../standards/ui-contract.schema.json", import.meta.url), "utf8"));
+    const validate = new Ajv({ allErrors: true }).compile(schema);
+    const contract = extractUiContract({
+      content: PAGE.replace("color: var(--el-color-primary);",
+        "color: var(--el-color-primary); border-color: var(--wk-line); background: var(--wl-brand); outline-color: var(--private-key);"),
+      domain: "demo",
+      profile: "native-element",
+      filename: "demo.vue",
+      parser: "fast",
+    });
+    assert.deepEqual(contract.tokens, ["--el-color-primary", "--wk-line", "--wl-brand"]);
+    assert.equal(validateUiContract(contract).ok, true);
+    assert.equal(validate(contract), true, JSON.stringify(validate.errors));
+    assert.equal(validate({ ...contract, tokens: ["--private-key"] }), false);
+  });
+
   it("只提取语义、能力与约束，不保存源码/接口/原始文案", () => {
     const contract = extractUiContract({
       content: PAGE,

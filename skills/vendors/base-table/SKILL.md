@@ -22,12 +22,12 @@ applyTo: "**/*.vue"
 
 ## Diagnose（判定）
 
-底层基于 Element Plus `el-table`，所有 R001-R003、R014 规则同样生效，但需注意：
+先从当前工程确认底层采用 Element Plus 还是 AG Grid。两者均应遵守 R001、R014，AG 列使用 `defineColumns` 保留默认居中。
 
 - ❌ 直接给 `<BaseTable>` 加内联 hex 颜色（应通过 token 或全局类名）
 - ❌ 用 `<el-button type="primary">` 当操作按钮（应用 `is-text` 文字按钮，沿用 R004）
-- ❌ 列头未居中（同 R001）
-- ❌ 缺 `empty-text="暂无数据"`（同 R003）
+- ❌ 金额、状态、操作等列的正文或表头未居中。分组、固定列和选择框还要在浏览器核对实际水平中心
+- ❌ 缺 `empty-text="暂无数据"`（同 R002）
 - ❌ 项目未安装对应 `runtime/profiles/*` 包级保护，导致动态 Picker/历史列绕过 `defineColumns()` 后没有超长省略与完整提示（同 R039）
 - ❌ 在 `<BaseTable>` 外层包裹自定义 padding 容器，破坏整体节奏
 

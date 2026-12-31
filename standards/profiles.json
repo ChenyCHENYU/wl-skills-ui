@@ -3,6 +3,14 @@
   "description": "UI capability profiles compose vendor adapters, scanner rules, style presets, and runtime guards.",
   "profiles": [
     {
+      "id": "robot-admin",
+      "mode": "audit",
+      "description": "Robot_Admin 静态审计。沿用项目主题与组件，不注入样式或运行时。",
+      "adapters": ["naive-ui", "robot-components"],
+      "skills": ["projects/robot-admin"],
+      "peers": ["vue", "naive-ui", "@robot-admin/naive-ui-components"]
+    },
+    {
       "id": "native-element",
       "mode": "native",
       "description": "Native Element Plus project without legacy vendor or AG Grid coupling.",

@@ -9,7 +9,7 @@ applyTo: "**/*.vue"
 
 ## R001 — el-table-column 必须 `align="center"` 【高危】
 
-**所有列**（含 selection / index）均必须居中对齐。
+**所有列表头和数据格均居中**，包括金额、长文本、selection、index、状态和操作。长文本按 R039 省略并悬浮查看。用实际文本、链接、标签或复选框外框与所属单元格对比，中心偏差不超过 1px。树、表单和展开详情保持原布局。
 
 ```diff
 - <el-table-column label="名称" prop="name">
@@ -22,7 +22,7 @@ applyTo: "**/*.vue"
 + <el-table-column type="index" align="center" width="60">
 ```
 
-> ⚠️ selection 列：`width=55`，`align="center"` **且** `header-align="center"` 两者必须同时设置，缺一会导致复选框垂直错位。
+> ⚠️ selection 列：`width=55`，`align="center"` **且** `header-align="center"` 两者必须同时设置，全选框与行复选框应当水平同轴。
 
 ---
 
@@ -46,7 +46,9 @@ applyTo: "**/*.vue"
 
 ---
 
-## R014 — selection 列必须 `header-align="center"` 【中危】
+## R014 — 表头居中 【中危】
+
+普通列表头可继承 `align="center"`。选择列明确指定两项。避免把 header-align 误作正文 align，并确认 fixed 属性只决定固定位置。
 
 ```diff
 - <el-table-column type="selection" width="55" fixed="left" align="center">

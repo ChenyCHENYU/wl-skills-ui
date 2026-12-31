@@ -188,3 +188,8 @@ export const TOKEN_MAP = {
   "#ea9a13": "var(--el-color-warning)",
   "#ecf5ff": "var(--el-color-primary-light-9)",
 };
+
+export function attributes(text) {
+  return new Map([...text.matchAll(/\s+([^\s"'<=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)]
+    .map(([, name, doubleQuoted, singleQuoted, unquoted]) => [name, doubleQuoted ?? singleQuoted ?? unquoted]));
+}

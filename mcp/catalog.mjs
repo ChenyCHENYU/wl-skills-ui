@@ -30,7 +30,13 @@ export const MCP_TOOLS = [
     effects: { business: "none", records: action === "task" },
     description: `UI ${action}: task decision, own execution status or static host diagnosis; host loading remains unverified.`,
     ...(action === "doctor-host" ? {} : { outputSchema: taskResult }),
-    inputSchema: { type: "object", properties: { task: { type: "string" }, targets: { type: "array", items: { type: "string" } }, runId: { type: "string" }, project: { type: "string" }, profile: { type: "string", enum: PROFILE_ENUM }, host: { type: "string" }, skill: { type: "string" } } },
+    inputSchema: { type: "object", additionalProperties: false, properties: {
+      task: text, targets: { type: "array", items: text }, runId: text, project: text,
+      profile: { type: "string", enum: PROFILE_ENUM }, host: text, skill: text,
+      ...(action === "status" ? { eventId: { ...text, description: "配合明确的 runId 仅读取这一条原始历史证据。省略则核验当前状态。" } } : {}),
+      ...(action !== "doctor-host" ? { detail: { type: "string", enum: ["summary", "full"],
+        description: "默认摘要。只读判定用原参数加 full 复核，已有任务用同一 runId 调用 wl_ui_status 并指定 full。" } } : {}),
+    } },
   })),
   {
     name: "wl_ui_check",
@@ -178,10 +184,11 @@ export const MCP_TOOLS = [
     name: "wl_ui_list_rules",
     ...RECEIPT_ONLY,
     description:
-      "列出 wl-skills-ui R-rule 全集（事实源：standards/rules.json）。可按 category / severity / autoFixable 过滤。",
+      "列出当前项目预设适用的 R-rule（事实源：standards/rules.json）。可按 category / severity / autoFixable 过滤。",
     inputSchema: {
       type: "object",
       properties: {
+        project: text, profile: { type: "string", enum: PROFILE_ENUM },
         category: {
           type: "string",
           description:
@@ -202,10 +209,11 @@ export const MCP_TOOLS = [
   {
     name: "wl_ui_describe_rule",
     ...RECEIPT_ONLY,
-    description: "返回单条 R-rule 的完整定义（事实源：standards/rules.json）。",
+    description: "返回当前项目预设适用的单条 R-rule 定义（事实源：standards/rules.json）。",
     inputSchema: {
       type: "object",
       properties: {
+        project: text, profile: { type: "string", enum: PROFILE_ENUM },
         id: { type: "string", description: "规则 ID，例如 R001、R019" },
       },
       required: ["id"],

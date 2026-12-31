@@ -125,12 +125,13 @@ test("targets 空数组与 Schema 一致（运行时接受空范围）", () => {
 });
 
 
-test("公开inventory的全部22个Skill声明当前包绝对resourcePath，不读取调用项目override", t => {
+test("公开 inventory 的所有 Skill 声明当前包绝对 resourcePath，不读取调用项目 override", t => {
   const packageRoot = fs.realpathSync(path.resolve(here, "../.."));
   const described = protocol.describe();
   const skills = described.inventory.skills;
   assert.deepEqual(described.inventory.loadErrors, []);
-  assert.equal(skills.length, 22);
+  assert.equal(skills.length, 23);
+  assert.ok(skills.some(skill => skill.id === "projects/robot-admin"));
   for (const skill of skills) {
     assert.ok(path.isAbsolute(skill.resourcePath), skill.id);
     assert.ok(fs.realpathSync(skill.resourcePath).startsWith(packageRoot + path.sep), skill.id);

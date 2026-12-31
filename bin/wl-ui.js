@@ -4,7 +4,7 @@
  *
  * 子命令：
  *   wl-ui init   [--project <path>] [--editor <editor|all>] [--dry-run]
- *                默认 compact：按选定宿主写入短入口，技能正文保留在 npm 包
+ *                默认 compact，为选定宿主写入短入口和 MCP 配置，技能正文保留在 npm 包
  *   wl-ui scan   → 委托给 scanner/index.mjs
  *   wl-ui check  → 委托给 scanner/index.mjs
  *   wl-ui fix    → 委托给 scanner/index.mjs
@@ -20,8 +20,6 @@ import {
   readdirSync,
   readFileSync,
   writeFileSync,
-  rmSync,
-  rmdirSync,
   unlinkSync,
   statSync,
 } from "node:fs";
@@ -35,13 +33,17 @@ import atomic from "./atomic-write.cjs";
 import { taskGateway } from "./task-gateway.mjs";
 import hostProfiles from "./host-profiles.cjs";
 import integrationPolicy from "./project-integration.cjs";
+import projectScope from "./project-scope.cjs";
 import { beginInstallTransaction } from "./install-transaction.mjs";
 import { cliCommands, cliParser } from "./cli-catalog.mjs";
-import { createState, writeOwnedFile, writeRouter, remove as removeRouter, safeFile, validMarkers, HTML_START, HTML_END } from "./install-lifecycle.mjs";
+import { createState, writeOwnedFile, writeRouter, removeOwnedFile, remove as removeRouter, safeFile, validMarkers, HTML_START, HTML_END } from "./install-lifecycle.mjs";
 import { prepareMcpManifest, planMcpInstall, applyMcpInstall, inspectMcpInstall } from "./mcp-install.mjs";
 import { getRule, listRules } from "../standards/rules-loader.mjs";
 import {
   listProfiles,
+  supportsSkill,
+  ruleEnabledForProfile,
+  ruleForProfile,
   resolveProjectProfile,
 } from "../standards/profiles-loader.mjs";
 
@@ -68,7 +70,10 @@ const rawArgs = process.argv.slice(2);
 const SUBCOMMANDS = new Set(cliCommands().map((command) => command.name));
 let subcommand = "help";
 
-if (rawArgs.length > 0 && SUBCOMMANDS.has(rawArgs[0])) {
+if (rawArgs[0] === "workspace") {
+  subcommand = "workspace";
+  process.exitCode = require("./workspace-cli.cjs").main(rawArgs.slice(1));
+} else if (rawArgs.length > 0 && SUBCOMMANDS.has(rawArgs[0])) {
   subcommand = rawArgs.shift();
 } else if (rawArgs.length === 0) {
   subcommand = "help";
@@ -116,18 +121,26 @@ if (subcommand === "contract") {
 }
 
 if (subcommand === "rules") {
-  const action = rawArgs[0] || "list";
+  const { values, positionals } = parseArgs({ args: rawArgs, ...cliParser("rules"), allowPositionals: true });
+  const action = positionals[0] || "list";
+  const profile = values.profile || values.project || projectScope.resolveScope({ projectRoot: process.cwd(), packageName: PKG.name }).scope.status === "applicable"
+    ? resolveProjectProfile({ projectRoot: values.project, profile: values.profile }).profile : null;
   if (action === "describe") {
-    const rule = getRule(String(rawArgs[1] || "").toUpperCase());
+    const rule = getRule(String(positionals[1] || "").toUpperCase());
     if (!rule) {
       console.error(`[wl-ui rules] 未找到规则：${rawArgs[1] || "(empty)"}`);
       process.exit(1);
     }
-    console.log(JSON.stringify(rule, null, 2));
+    if (profile && !ruleEnabledForProfile(rule, profile.id)) {
+      console.error(`[wl-ui rules] ${rule.id} 不适用于当前预设 ${profile.id}`);
+      process.exit(1);
+    }
+    const effective = ruleForProfile(rule, profile);
+    console.log(JSON.stringify(effective, null, 2));
   } else {
     console.log(
       JSON.stringify(
-        listRules().map(({ id, category, severity, title, autoFixable }) => ({
+        listRules().filter(rule => !profile || ruleEnabledForProfile(rule, profile.id)).map(({ id, category, severity, title, autoFixable }) => ({
           id,
           category,
           severity,
@@ -143,7 +156,10 @@ if (subcommand === "rules") {
 }
 
 if (subcommand === "profiles") {
-  console.log(JSON.stringify(listProfiles(), null, 2));
+  const { values } = parseArgs({ args: rawArgs, ...cliParser("profiles") });
+  const profiles = listProfiles();
+  const details = values.project ? resolveProjectProfile({ projectRoot: values.project }) : undefined;
+  console.log(JSON.stringify(details ? { ...details, profiles } : profiles, null, 2));
   process.exit(0);
 }
 
@@ -163,14 +179,17 @@ if (
 
 // ── init ──────────────────────────────────────────────────────────────────────
 if (subcommand === "init" || subcommand === "update") {
-  const { values } = parseArgs({
-    args: rawArgs,
-    ...cliParser(subcommand),
-  });
+  let values, mcp;
+  try {
+    mcp = integrationPolicy.requestedMcp(rawArgs);
+    ({ values } = parseArgs({ args: rawArgs, ...cliParser(subcommand) }));
+  } catch (error) {
+    console.error(`[wl-ui ${subcommand}] 参数无效，未写入文件。MCP 默认开启，关闭请使用 --no-mcp。\n${error.message}`);
+    process.exit(1);
+  }
 
   const projectRoot = resolve(values.project);
   const dryRun = values["dry-run"];
-  const skillsOnly = values["skills-only"];
   const profileResolution = resolveProjectProfile({
     projectRoot,
     profile: values.profile || undefined,
@@ -178,18 +197,17 @@ if (subcommand === "init" || subcommand === "update") {
   });
   const profile = profileResolution.profile;
   const mode = profile.mode;
+  const skillsOnly = mode === "audit" || values["skills-only"];
 
   const manifest = prepareMcpManifest(projectRoot, readManifest(projectRoot));
   if (!manifest && [MANIFEST_NAME, LEGACY_MANIFEST_NAME].some((rel) => existsSync(join(projectRoot, rel)))) {
     throw new Error("本包安装清单无效或路径不安全，已保留原文件且未写入；请先修复清单再更新。");
   }
-  const policy = integrationPolicy.resolveIntegration({
-    projectRoot, hosts: values.hosts || undefined, editor: values.editor || undefined,
+  const policy = integrationPolicy.resolveIntegration({ packageKey: "ui",
+    projectRoot, hosts: values.hosts, editor: values.editor || undefined,
     integration: values.integration || undefined, recorded: manifest,
+    mcp,
   });
-  if (values.mcp && values["no-mcp"]) throw new Error("--mcp 与 --no-mcp 不能同时使用");
-  if (values.mcp) policy.mcp = true;
-  if (values["no-mcp"]) policy.mcp = false;
   const mcpPlan = planMcpInstall(projectRoot, policy, manifest);
   const editors = policy.integration === "expanded" ? expandedEditors(policy.hosts) : [];
   const gatewayPaths = hostProfiles.gatewayInstallPaths(PKG.name, policy);
@@ -200,7 +218,7 @@ if (subcommand === "init" || subcommand === "update") {
   integrationPolicy.readProjectConfig(projectRoot);
   console.log(`\n[wl-ui ${subcommand}] 目标项目：${projectRoot}`);
   console.log(
-    `[wl-ui ${subcommand}] 模式：${mode === "skin" ? "化妆 (skin)" : "原生 (native)"}`,
+    `[wl-ui ${subcommand}] 模式：${mode === "audit" ? "静态审计" : mode === "skin" ? "化妆 (skin)" : "原生 (native)"}`,
   );
   console.log(
     `[wl-ui ${subcommand}] Profile：${profile.id} (${profileResolution.source})`,
@@ -219,32 +237,27 @@ if (subcommand === "init" || subcommand === "update") {
   try {
     // 2. 安装 skills（按 mode 过滤）
     const state = createState(manifest || {});
-    const installedFiles = [];
     for (const rel of gatewayPaths) {
-      if (writeOwnedFile({ root: projectRoot, rel, content: taskGateway(), state, dryRun })) installedFiles.push(rel);
+      writeOwnedFile({ root: projectRoot, rel, content: taskGateway(profile), state, dryRun });
     }
     for (const rel of entryFiles.filter((rel) => !editors.some((editor) => EDITOR_TARGETS[editor].singleFile === rel))) {
-      if (writeRouter({ root: projectRoot, rel, block: compactRouter(profile), state, dryRun, legacyHeader: legacyHeaderForEntry(rel) })) installedFiles.push(rel);
+      const skill = hostProfiles.gatewayForEntry(PKG.name, policy, rel);
+      writeRouter({ root: projectRoot, rel, block: compactRouter(profile, skill), state, dryRun, legacyHeader: legacyHeaderForEntry(rel) });
     }
     for (const editor of editors) {
-      installedFiles.push(
-        ...installSkills({ projectRoot, editor, mode, profile, dryRun, state }),
-      );
+      installSkills({ projectRoot, editor, mode, profile, dryRun, state });
     }
-    if (policy.integration === "expanded") installedFiles.push(...installSupportFiles({ projectRoot, dryRun, state }));
+    if (policy.integration === "expanded") installSupportFiles({ projectRoot, dryRun, state, profile });
     retireContributions({ projectRoot, desired: new Set(paths), state, dryRun });
     applyMcpInstall(projectRoot, mcpPlan, state, dryRun);
-    installedFiles.push(...Object.keys(mcpPlan.records));
-    installedFiles.push(
-      ...installProfileConfig({
-        projectRoot,
-        profile,
-        source: profileResolution.source,
-        owned: Boolean(manifest?.files?.[".wl-ui-profile.json"]),
-        dryRun,
-        state,
-      }),
-    );
+    installProfileConfig({
+      projectRoot,
+      profile,
+      source: profileResolution.source,
+      owned: Boolean(manifest?.files?.[".wl-ui-profile.json"]),
+      dryRun,
+      state,
+    });
 
     // 3. 安装接入配置（非 --skills-only 时）
     if (!skillsOnly) {
@@ -253,10 +266,10 @@ if (subcommand === "init" || subcommand === "update") {
 
     if (!dryRun) {
       integrationPolicy.saveProjectConfig(projectRoot, policy);
-    integrationPolicy.ensureStateIgnore(projectRoot);
+      integrationPolicy.ensureStateIgnore(projectRoot);
       writeManifest(projectRoot, {
         version: PKG.version,
-        schemaVersion: 2, integration: policy.integration, hosts: policy.hosts, mcp: policy.mcp,
+        schemaVersion: 2, integration: policy.integration, hosts: policy.hosts, mcp: policy.mcp, mcpHosts: policy.mcpHosts,
         editor: editors.join(","),
         editors,
         mode,
@@ -264,6 +277,7 @@ if (subcommand === "init" || subcommand === "update") {
         // 自动识别的安装不写该字段，避免清单反过来触发严格校验。
         ...(profileResolution.explicit ? { profile: profile.id } : {}),
         installedAt: new Date().toISOString(),
+        createdDirs: [...state.createdDirs],
         files: state.files,
         managedBlocks: state.managedBlocks,
         blockAffixes: state.blockAffixes,
@@ -275,23 +289,27 @@ if (subcommand === "init" || subcommand === "update") {
       });
       retireLegacyManifest(projectRoot, manifest);
     }
-  transaction?.commit();
+    transaction?.commit();
   } catch (error) {
     transaction?.rollback();
     throw error;
   }
 
+  if (dryRun) {
+    console.log(`\n[wl-ui ${subcommand}] 预览结束，未写入文件。\n`);
+    process.exit(0);
+  }
   console.log(`\n✅ wl-ui ${subcommand} 完成！\n`);
   printInstallSummary({
     projectRoot,
     mode,
     profile: profile.id,
-    editor: policy.hosts.join(", "),
-    mcp: policy.mcp,
-    mcpPlan,
+    policy,
   });
   console.log("下一步：");
-  if (mode === "skin") {
+  if (mode === "audit") {
+    console.log("  bun run wl-ui scan --target src --output summary");
+  } else if (mode === "skin") {
     console.log(`  npx wl-ui scan --target src --profile ${profile.id} --output summary`);
   } else {
     console.log("  npx wl-ui check --project . # 验证接入完整性");
@@ -333,7 +351,8 @@ if (subcommand === "doctor") {
 }
 
 if (subcommand === "prompts") {
-  console.log(triggerPrompts());
+  const { values } = parseArgs({ args: rawArgs, ...cliParser(subcommand) });
+  console.log(triggerPrompts(resolveProjectProfile({ projectRoot: values.project }).profile));
   process.exit(0);
 }
 
@@ -425,12 +444,10 @@ function legacyHeaderForEntry(rel) {
   return file && existsSync(file) ? readFileSync(file, "utf8").trim() : "";
 }
 
-function compactRouter(profile) {
-  return [MANAGED_BLOCK_START, "# wl-skills-ui", "",
-    `UI 风格、设计令牌、组件与确定性扫描修复；当前 Profile：${profile.id}。`,
-    "仅用于自身已接入本包的 PC Vue 管理端。先调用本地 `wl-ui task \"<任务>\" --target <路径> --json`，展示真实 notice；按返回路径读取包内必要技能。",
-    "先读取 `node_modules/@agile-team/wl-skills-ui/SKILL.md`，技能正文与规则保留在包内。完成实际检查后以同 runId 调用 `wl-ui status --run-id <id>`；安装记录不证明宿主已加载或检查通过。",
-    "与其他已安装适用包共用同一 runId；不自动安装兄弟包。", MANAGED_BLOCK_END].join("\n");
+function compactRouter(profile, skill) {
+  return [MANAGED_BLOCK_START, `已接入的 PC Vue 管理端（${profile.id}）表单、表格、弹窗、主题、日期留白、双滚动条读 \`${skill}\`。排除纯业务操作。`,
+    "咨询用 route。检查用本地 wl-ui task 或已连接的 wl_ui_task，按 notice 报技能与待检项。实查后用同一 runId 查 status。",
+    MANAGED_BLOCK_END].join("\n");
 }
 
 function installPaths({ projectRoot, editors, entryFiles, gatewayPaths, mode, profile, skillsOnly, policy, mcpPlan }) {
@@ -452,20 +469,9 @@ function installPaths({ projectRoot, editors, entryFiles, gatewayPaths, mode, pr
 function retireContributions({ projectRoot, desired, state, dryRun }) {
   for (const rel of Object.keys(state.old.files || {})) {
     if (desired.has(rel)) continue;
-    const existed = existsSync(join(projectRoot, rel));
-    const removed = removeFileContribution(projectRoot, rel, state.old, dryRun);
+    const removed = removeFileContribution(projectRoot, rel, state.old, dryRun, state);
     if (!removed) { console.warn(`  保留旧贡献 ${rel}：本地修改或所有权不明`); continue; }
     for (const key of ["files", "managedBlocks", "blockAffixes", "managedJson", "managedJsonText", "references"]) delete state[key][rel];
-    if (!dryRun && existed && !existsSync(join(projectRoot, rel))) pruneEmptyContributionDirs(projectRoot, rel);
-  }
-}
-
-function pruneEmptyContributionDirs(projectRoot, rel) {
-  // rmdir only: never recursively delete a host directory or foreign contents.
-  let parent = dirname(join(projectRoot, rel));
-  while (parent !== projectRoot && relative(projectRoot, parent) && !isAbsolute(relative(projectRoot, parent)) && !relative(projectRoot, parent).startsWith("..")) {
-    try { rmdirSync(parent); } catch { break; }
-    parent = dirname(parent);
   }
 }
 
@@ -548,21 +554,7 @@ function selectedSkills(mode, profile) {
       (s) => !s.path.startsWith("runtime/") && !s.path.startsWith("layouts/"),
     );
   }
-  const vendorAdapter = {
-    "vendors/ag-grid": "ag-grid",
-    "vendors/base-table": "base",
-    "vendors/jh-components": "jh",
-    "vendors/c-components": "c",
-    "vendors/custom-wrappers": "custom",
-    "vendors/unknown-wrapper": "custom",
-  };
-  const adapters = new Set(profile?.adapters || []);
-  skills = skills.filter((skill) => {
-    const adapter = vendorAdapter[skill.path];
-    return !adapter || adapters.has(adapter);
-  });
-
-  return skills;
+  return skills.filter(skill => supportsSkill(profile, skill.path));
 }
 
 function singleFilePath(projectRoot, target) {
@@ -580,29 +572,24 @@ function installSkills({ projectRoot, editor, mode = "native", profile, dryRun, 
 
   const skills = selectedSkills(mode, profile);
 
-  let count = 0;
-  const installedFiles = [];
   if (target.singleFile) {
     const rel = singleFilePath(projectRoot, target);
     const managedBlock = buildSingleFileRouter(skills, profile);
     const legacyHeader = target.headerFile
       ? readFileSync(join(skillsDir, "_meta", "_compat", target.headerFile), "utf8").trim()
       : "";
-    if (writeRouter({ root: projectRoot, rel, block: managedBlock, state, dryRun, legacyHeader })) installedFiles.push(rel);
-    count = skills.length;
+    writeRouter({ root: projectRoot, rel, block: managedBlock, state, dryRun, legacyHeader });
   } else {
     for (const skill of skills) {
       const fileName = skill.path.replace(/\//g, "-") + target.ext;
       const outPath = join(targetDir, fileName);
       const rel = relative(projectRoot, outPath).replace(/\\/g, "/");
       const transformed = transformForEditor(skill.content, editor);
-      if (writeOwnedFile({ root: projectRoot, rel, content: transformed, state, dryRun })) installedFiles.push(rel);
-      count++;
+      writeOwnedFile({ root: projectRoot, rel, content: transformed, state, dryRun });
     }
   }
 
-  console.log(`\n  共安装 ${count} 个 Skill 文件\n`);
-  return installedFiles;
+  console.log(`\n  本次匹配 ${skills.length} 项技能\n`);
 }
 
 function buildSingleFileRouter(skills, profile) {
@@ -610,7 +597,7 @@ function buildSingleFileRouter(skills, profile) {
     MANAGED_BLOCK_START,
     "# wl-skills-ui managed router",
     "",
-    "> Managed by `npx wl-ui update`. Keep project-specific instructions outside this block.",
+    `> Managed by \`${profile?.mode === "audit" ? "bun run" : "npx"} wl-ui update\`. Keep project-specific instructions outside this block.`,
     `> Active profile: \`${profile?.id || "native-element"}\`.`,
     "",
     "Use the package router first, then open only the relevant Skill:",
@@ -679,10 +666,14 @@ function installProfileConfig({ projectRoot, profile, source, owned, dryRun, sta
     else state.references[rel] = "project-owned";
     return owned ? [rel] : [];
   }
+  if (source === "wlSkills" || source === "kit") {
+    console.log(`  ✔ 使用 wlSkills.${source === "kit" ? "kit" : "ui"}.profile 预设 ${profile.id}，无需生成 ${rel}`);
+    return [];
+  }
   if (source !== "argument") {
     console.log(
       `  ℹ️ 检测到疑似 ${profile.id} 形态（${source}），未写入 ${rel}。` +
-        `如需严格校验：npx wl-ui init --profile ${profile.id}`,
+        `如需显式绑定：${profile.mode === "audit" ? "bun run" : "npx"} wl-ui init --profile ${profile.id}`,
     );
     return [];
   }
@@ -957,26 +948,32 @@ export const ${safe.replace(/-/g, "_")}Rules = [
   }
 }
 
-function installSupportFiles({ projectRoot, dryRun, state }) {
+function installSupportFiles({ projectRoot, dryRun, state, profile }) {
   const files = [
     {
       rel: ".github/wl-skills-ui/TRIGGER_PROMPTS.md",
-      content: triggerPrompts(),
+      content: triggerPrompts(profile),
     },
     {
       rel: ".github/wl-skills-ui/README.md",
-      content: installReadme(),
+      content: installReadme(profile),
     },
 
   ];
-  const installed = [];
   for (const f of files) {
-    if (writeOwnedFile({ root: projectRoot, rel: f.rel, content: f.content, state, dryRun })) installed.push(f.rel);
+    writeOwnedFile({ root: projectRoot, rel: f.rel, content: f.content, state, dryRun });
   }
-  return installed;
 }
 
-function triggerPrompts() {
+function triggerPrompts(profile) {
+  if (profile?.mode === "audit") {
+    return [
+      "# " + profile.description,
+      "示例：检查保存按钮的图标和亮暗主题下的配色，保留当前页面使用的组件。",
+      "先用 bun run wl-ui task 建立任务，按回执读取技能；用同一 runId 扫描、复核并查询 status。",
+      "页面实际显示和交互另行验证。",
+    ].join("\n\n");
+  }
   return `# wl-skills-ui Skill 触发提示
 
 ## 核心原则
@@ -993,7 +990,7 @@ function triggerPrompts() {
 
 ## 智能触发
 
-- 用户说"样式乱 / 不统一 / 老项目化妆"：先调用 wl_ui_route_intent，再用项目 Profile 调用 wl_ui_scan --output summary
+- 用户说"样式乱 / 不统一 / 老项目化妆"时，先用 wl_ui_route 判定。只问原因就解释，实际检查用 wl_ui_task 建立记录，按检查范围用同一 runId 调用 wl_ui_scan 和 wl_ui_status
 - 用户说"卡片 / Tab / 详情 / 树 / 抽屉 / 上传 / 步骤条 / 更多操作"：触发对应 Element Plus 组件族 skill
 - summary 返回后先判断 recommendedSkills/next；只有需要逐条明细时再请求 compact-v2 分页
 
@@ -1019,15 +1016,15 @@ function triggerPrompts() {
 `;
 }
 
-function installReadme() {
+function installReadme(profile) {
   return `# wl-skills-ui 已安装
 
 - 触发提示：.github/wl-skills-ui/TRIGGER_PROMPTS.md
-- MCP Server：wl-skills-ui
-- Profile：见 .wl-ui-profile.json
-- 更新命令：npx wl-ui update
+- MCP 服务 wl-skills-ui 默认接入所选客户端。用 wl-ui doctor 核对本地配置，在客户端核对实际连接
+- 用 wl-ui profiles --project . 检查当前预设
+- 更新命令：${profile?.mode === "audit" ? "bun run" : "npx"} wl-ui update
 
-AI 默认先调用 scan summary，只按 recommendedSkills 打开局部 Skill。
+先用 wl_ui_route 或 wl-ui route 区分询问与检查。实际检查先建立任务，再按需读取推荐技能并扫描，使用同一 runId 核对结果。
 
 wl-skills-kit 可选安装，两者分工独立、不强耦合。
 `;
@@ -1055,11 +1052,16 @@ function readManifest(projectRoot) {
 }
 
 function writeManifest(projectRoot, data) {
-  mkdirSync(dirname(safeFile(projectRoot, MANIFEST_NAME)), { recursive: true });
-  atomicWriteFile(
-    join(projectRoot, MANIFEST_NAME),
-    `${JSON.stringify(data, null, 2)}\n`,
-  );
+  const full = safeFile(projectRoot, MANIFEST_NAME);
+  const files = Object.keys(data.files);
+  data.createdDirs = data.createdDirs.filter(dir => files.some(rel => rel.startsWith(dir + "/")));
+  // Task evidence includes this file. An identical update must not invalidate it.
+  if (existsSync(full)) {
+    const previous = JSON.parse(readFileSync(full, "utf8"));
+    if (JSON.stringify(previous) === JSON.stringify({ ...data, installedAt: previous.installedAt })) return;
+  }
+  mkdirSync(dirname(full), { recursive: true });
+  atomicWriteFile(full, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 function retireLegacyManifest(projectRoot, manifest) {
@@ -1089,7 +1091,7 @@ function runDiff(projectRoot) {
   const missing = [];
   const same = [];
   const preserved = [];
-  const policy = integrationPolicy.resolveIntegration({ projectRoot, recorded: manifest });
+  const policy = integrationPolicy.resolveIntegration({ packageKey: "ui", projectRoot, recorded: manifest });
   const mcpPlan = planMcpInstall(projectRoot, policy, manifest);
   const mcpPaths = new Set(mcpPlan.files.map((item) => item.path));
   for (const [rel, hash] of Object.entries(manifest.files || {})) {
@@ -1131,7 +1133,7 @@ function extractManagedHtml(content) {
   return start < 0 || end < 0 ? "" : content.slice(start, end + HTML_END.length);
 }
 
-function removeFileContribution(projectRoot, rel, manifest, dryRun) {
+function removeFileContribution(projectRoot, rel, manifest, dryRun, state) {
   const full = safeFile(projectRoot, rel);
   if (!existsSync(full)) return true;
   // Native shared files are removed by the planner, never as whole owned files.
@@ -1145,7 +1147,7 @@ function removeFileContribution(projectRoot, rel, manifest, dryRun) {
     else {
       const remaining = removeRouter(content, manifest.blockAffixes?.[rel]);
       if (remaining.length || manifest.blockAffixes?.[rel]?.keepFile) atomicWriteFile(full, remaining);
-      else rmSync(full, { force: true });
+      else removeOwnedFile(projectRoot, full, state);
     }
     return true;
   }
@@ -1154,7 +1156,7 @@ function removeFileContribution(projectRoot, rel, manifest, dryRun) {
   }
   if (contentHash(content) !== manifest.files[rel]) return false;
   if (dryRun) console.log(`  删除 ${rel}`);
-  else rmSync(full, { force: true });
+  else removeOwnedFile(projectRoot, full, state);
   return true;
 }
 
@@ -1179,14 +1181,14 @@ function runClean(projectRoot, dryRun) {
     console.log(`\n[wl-ui clean] 未找到有效 ${MANIFEST_NAME}，无需清理。\n`);
     return;
   }
-  const policy = integrationPolicy.resolveIntegration({ projectRoot, recorded: manifest });
+  const policy = integrationPolicy.resolveIntegration({ packageKey: "ui", projectRoot, recorded: manifest });
   const mcpPlan = planMcpInstall(projectRoot, policy, manifest, true);
   const transaction = dryRun ? null : beginInstallTransaction(projectRoot, [...Object.keys(manifest.files), ...Object.keys(manifest.contributions || {}), ...mcpPlan.files.map((item) => item.path), MANIFEST_NAME, LEGACY_MANIFEST_NAME]);
   try {
-  const retained = createState();
+  const retained = createState({ createdDirs: manifest.createdDirs });
   for (const rel of Object.keys(manifest.files)) {
     let removed = false;
-    try { removed = removeFileContribution(projectRoot, rel, manifest, dryRun); }
+    try { removed = removeFileContribution(projectRoot, rel, manifest, dryRun, retained); }
     catch (error) { console.warn(`  保留 ${rel}：${error.message}`); }
     if (removed) continue;
     console.warn(`  保留 ${rel}：本地修改或所有权不明`);
@@ -1208,7 +1210,7 @@ function runClean(projectRoot, dryRun) {
   applyMcpInstall(projectRoot, mcpPlan, retained, dryRun);
   if (!dryRun) {
     if (Object.keys(retained.files).length || Object.keys(retained.contributions).length) {
-      writeManifest(projectRoot, { ...manifest, files: retained.files, managedBlocks: retained.managedBlocks, blockAffixes: retained.blockAffixes, managedJson: retained.managedJson, managedJsonText: retained.managedJsonText, managedMcp: retained.managedMcp, contributions: retained.contributions });
+      writeManifest(projectRoot, { ...manifest, createdDirs: [...retained.createdDirs], files: retained.files, managedBlocks: retained.managedBlocks, blockAffixes: retained.blockAffixes, managedJson: retained.managedJson, managedJsonText: retained.managedJsonText, managedMcp: retained.managedMcp, contributions: retained.contributions });
       retireLegacyManifest(projectRoot, manifest);
     } else {
       const source = manifest[MANIFEST_SOURCE];
@@ -1221,6 +1223,11 @@ function runClean(projectRoot, dryRun) {
 }
 
 async function printOverrides(projectRoot) {
+  const { profile } = resolveProjectProfile({ projectRoot });
+  if (profile.mode === "audit") {
+    console.log(profile.description);
+    return;
+  }
   const pkgPath = join(projectRoot, "package.json");
   if (!existsSync(pkgPath)) {
     console.error(`[wl-ui doctor] 未找到 ${pkgPath}`);
@@ -1267,20 +1274,14 @@ function runDoctor(projectRoot) {
   const deps = pkg ? { ...pkg.dependencies, ...pkg.devDependencies } : {};
   console.log("\n[wl-ui doctor]\n");
   console.log(`${pkg ? "✔" : "⚠"} package.json — ${pkg ? "存在" : "缺失"}`);
-  console.log(
-    `${readManifest(projectRoot) ? "✔" : "⚠"} wl-skills-ui manifest — ${readManifest(projectRoot)?.version || "未安装"}`,
-  );
-  const policy = integrationPolicy.resolveIntegration({ projectRoot, recorded: readManifest(projectRoot) });
+  const manifest = readManifest(projectRoot);
+  console.log(`${manifest ? "✔" : "⚠"} wl-skills-ui manifest — ${manifest?.version || "未安装"}`);
+  const policy = integrationPolicy.resolveIntegration({ packageKey: "ui", projectRoot, recorded: manifest });
   console.log(`✔ 接入配置 — ${policy.integration}；${policy.hosts.join(", ")}`);
   for (const rel of hostProfiles.gatewayInstallPaths(PKG.name, policy)) {
     console.log(`${existsSync(join(projectRoot, rel)) ? "✔" : "⚠"} 技能发现入口 — ${rel}（宿主加载仍需实测）`);
   }
-  if (policy.mcp) {
-    for (const host of policy.hosts) {
-      const inspected = inspectMcpInstall(projectRoot, host);
-      console.log(`${inspected.status === "configured" ? "✔" : "⚠"} MCP ${host} — ${inspected.status}；${inspected.files.join(", ")}；内容已检查=${inspected.contentsInspected === true}；连接未验证`);
-    }
-  } else console.log("ℹ MCP — 未启用；需要时使用 --mcp");
+  printMcpStatus(projectRoot, policy, manifest?.managedMcp?.records);
   console.log(
     `${deps["@agile-team/wl-skills-kit"] || existsSync(join(projectRoot, ".wl-skills-manifest.json")) ? "✔" : "ℹ"} wl-skills-kit bridge — 可选，不强耦合`,
   );
@@ -1298,17 +1299,44 @@ function hasGitStandards(projectRoot, pkg) {
   );
 }
 
-function printInstallSummary({ projectRoot, mode, profile, editor, mcp, mcpPlan }) {
+function printMcpStatus(projectRoot, policy, previous) {
+  if (!policy.mcp) {
+    console.log("ℹ MCP — 项目已关闭自动配置。执行 wl-ui update --mcp 可恢复。");
+    return;
+  }
+  const selected = integrationPolicy.selectedMcpHosts(policy);
+  const excluded = policy.hosts.filter(host => !selected.includes(host));
+  if (excluded.length) console.log(`ℹ MCP — ${excluded.join(", ")} 未列入 wlSkills.mcpHosts，保留项目选择。`);
+  for (const host of selected) {
+    const { status, files } = inspectMcpInstall(projectRoot, host, previous);
+    const hint = {
+      configured: "已配置，重载客户端后核对工具列表",
+      "runtime-missing": "请核对本项目安装的 @agile-team/wl-skills-ui",
+      "unsupported-manual": "请在客户端手动接入 wl-ui-mcp",
+      "managed-project-relocated": "目录已移动，运行 wl-ui update 更新路径",
+      missing: "缺少配置文件，运行 wl-ui update 补齐",
+      "missing-server": "缺少本包服务，运行 wl-ui update 补齐",
+      disabled: "客户端配置已禁用此服务，保留现有设置",
+    }[status] || `请运行 wl-ui doctor-host --host ${host} --json 核对配置`;
+    console.log(`${status === "configured" ? "✔" : "⚠"} MCP ${host} — ${hint} (${status}) ${files.join(", ")}，连接未验证`);
+  }
+}
+
+function printInstallSummary({ projectRoot, mode, profile, policy }) {
   if (!existsSync(join(projectRoot, "node_modules", PKG.name, "package.json"))) {
-    console.log(`⚠ 入口已生成，但本项目尚未安装本包依赖；请先执行 pnpm add ${PKG.name}@${PKG.version}。任务与样式接入仍待验证，不自动下载 latest。`);
+    console.log(`⚠ 入口已生成，但本项目尚未安装本包依赖；请先执行 ${mode === "audit" ? "bun" : "pnpm"} add ${PKG.name}@${PKG.version}。任务与样式接入仍待验证，不自动下载 latest。`);
   }
   console.log("已安装能力：");
-  console.log(`  - 编辑器规则：${editor}`);
+  console.log(`  - 编辑器规则：${policy.hosts.join(", ")}`);
   console.log(
-    `  - UI Skill：${mode === "skin" ? "skin 模式" : "native 全量模式"}`,
+    `  - UI Skill：${mode === "audit" ? "静态审计" : mode === "skin" ? "skin 模式" : "native 全量模式"}`,
   );
   console.log(`  - UI Profile：${profile}`);
-  console.log(`  - MCP：${mcp ? `${Object.keys(mcpPlan.records).length} 个宿主配置记录；本地修改或不支持项见诊断；连接未验证` : "按需启用（--mcp）"}`);
+  printMcpStatus(projectRoot, policy);
+  if (mode === "audit") {
+    console.log("  - 静态检查项目组件与主题。保留原有样式与运行时，实际显示需在页面验证。");
+    return;
+  }
   console.log("  - 使用提示：wl-ui prompts；技能正文按需读取 npm 包");
   if (existsSync(join(projectRoot, ".wl-skills-manifest.json"))) {
     console.log("  - 桥接提醒：检测到 wl-skills-kit，两包独立分工，可组合使用");
@@ -1337,15 +1365,15 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
 用法：
   wl-ui task|route|explain "任务" --target <path> [--run-id <id>] [--skill <id>] [--json]
                 task 保存计划；route/explain 只读判定；未发布的显式 Skill 报告缺口
-  wl-ui status [--run-id <id>] [--json]
+  wl-ui status [--run-id <id> [--event-id <id>]] [--json]
                 查看本包实际执行、验证、检查范围和过期状态
-  wl-ui doctor-host [--host codex|claude|copilot|cursor] [--json]
+  wl-ui doctor-host [--host codex|gemini|zcode|claude|copilot|cursor] [--json]
                 静态入口诊断；宿主发现与读取仍须宿主证据
   wl-ui protocol describe --json | wl-ui protocol request --input-file <request.json> --json
                 公开集成协议：能力目录与统一判定/状态 JSON 信封
   wl-ui init   [--project <path>] [--editor <editor>] [--profile <id>]
                 [--dry-run] [--skills-only]
-                默认 compact：按选定宿主写入短入口，技能正文保留在 npm 包
+                默认 compact，为选定宿主写入短入口和 MCP 配置，技能正文保留在 npm 包
   wl-ui update [--project <path>] [--editor <editor|all>] [--force] [--dry-run]
                 更新已安装编辑器 rules / MCP / 触发提示
   wl-ui diff   [--project <path>]
@@ -1392,11 +1420,11 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
 参数：
   --project       项目根目录（默认 .）
   --hosts         选择实际宿主（逗号分隔）；优先于 --editor；默认 codex
-                  .agents 技能入口兼容 ZCode；生成 ZCode MCP 须显式 --hosts zcode --mcp
+                  Gemini CLI、ZCode 等共用 .agents/skills，MCP 按所选宿主和 wlSkills.mcpHosts 范围启用
   --editor        --hosts 的兼容别名；all 必须显式指定
   --integration   compact（默认）| expanded（显式旧式叶技能副本）
-  --mcp           按需合并本包 MCP；--no-mcp 关闭本包贡献
-  --profile       native-element | legacy-jh-element | legacy-jh-ag
+  --mcp           恢复项目 MCP 自动配置（默认开启），--no-mcp 关闭自动配置
+  --profile       native-element | legacy-jh-element | legacy-jh-ag | native-jh-ag | robot-admin
   --mode          兼容别名；新接入请使用 --profile
   --layer         scan 过滤：L0/L1/L2/L3/L4（逗号分隔）
   --vendor        scan 过滤：element/base-table/jh-components/...（逗号分隔）
@@ -1404,7 +1432,7 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
   --exempt        豁免配置文件路径（默认 .wl-exempt.json）
   --dry-run       预览模式，不实际写入文件
   --no-snapshot   fix 时跳过快照创建
-  --skills-only   仅安装 skill 文件，不处理 index.html
+  --skills-only   跳过样式接入，保留技能和 MCP。只接入技能可加 --no-mcp
   --force         update 时强制覆盖同版本安装
 
 示例：

@@ -7,6 +7,8 @@ applyTo: "**/*.{vue,ts,js,tsx,jsx,css,scss}"
 
 # 表单控件与校验布局规范
 
+服务明确拒绝保存后保留输入和重试时，在项目隔离浏览器用例中用 [checkSubmission](../../../docs/visual-regression.md#表单失败恢复与回填) 复验。采样业务主键和实际编辑字段，逐步核对校验拦截、提交锁、失败解锁和回填。 若确认丢失，用 [checkUncertainSubmission](../../../docs/visual-regression.md#确认丢失后只读回查) 检查提交锁、草稿保留与只读回查，即使读到相同数据也保留待确认提示。
+
 ## R045 — 平台字段冒号必须从配置层关闭
 
 仅在项目采用 `legacy-jh-element`、`legacy-jh-ag` 或 `native-jh-ag` 时检查平台

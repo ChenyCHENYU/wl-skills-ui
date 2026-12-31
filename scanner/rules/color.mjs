@@ -1,6 +1,23 @@
 /** scanner/rules/color.mjs — 颜色 Token 规则：R016 R017 R018 */
 import { lineOf, issue, TOKEN_MAP } from "./_shared.mjs";
 
+export function* templateColors(template) {
+  // 每个属性只读取一次，避免 :style 同时命中 style。按颜色值在原模板中的位置定位。
+  const tags = /<!--[\s\S]*?-->|<[a-zA-Z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
+  const attributes = /\s([^\s"'<=>/]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/dg;
+  for (const tag of template.matchAll(tags)) {
+    if (tag[0].startsWith("<!--") || !tag[0].includes("#")) continue;
+    for (const attr of tag[0].matchAll(attributes)) {
+      if (!/\b(?:color|style)$/.test(attr[1])) continue;
+      const valueOffset = tag.index + attr.indices[2][0];
+      for (const match of attr[2].matchAll(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
+        const hex = match[0].toLowerCase();
+        yield { hex, index: valueOffset + match.index, attribute: attr[1] };
+      }
+    }
+  }
+}
+
 export const colorRules = [
   // R016: <style> 块硬编码 hex
   {
@@ -46,30 +63,19 @@ export const colorRules = [
     name: "<template> 块存在硬编码 hex 颜色（应替换为 CSS Token 变量）",
     check(template, file, lineOffset) {
       const issues = [];
-      const patterns = [
-        /\bcolor\s*=\s*"(#[0-9a-fA-F]{3,8})"/g,
-        /\bcolor\s*=\s*'(#[0-9a-fA-F]{3,8})'/g,
-        /:style\s*=\s*"[^"]*?(#[0-9a-fA-F]{3,8})[^"]*?"/g,
-        /\bstyle\s*=\s*"[^"]*?(#[0-9a-fA-F]{3,8})[^"]*?"/g,
-      ];
-      for (const p of patterns) {
-        let m;
-        while ((m = p.exec(template)) !== null) {
-          const hex = m[1].toLowerCase();
-          const suggested = TOKEN_MAP[hex];
-          if (suggested)
-            issues.push(
-              issue(
-                file,
-                lineOf(template, m.index, lineOffset),
-                "R017",
-                "style",
-                "warning",
-                `template 内硬编码颜色 "${hex}"，应使用 CSS Token`,
-                `将 "${hex}" 替换为 ${suggested}`,
-              ),
-            );
-        }
+      if (!template.includes("#")) return issues;
+      for (const { hex, index } of templateColors(template)) {
+        const suggested = TOKEN_MAP[hex];
+        if (!suggested) continue;
+        issues.push(issue(
+          file,
+          lineOf(template, index, lineOffset),
+          "R017",
+          "style",
+          "warning",
+          `template 内硬编码颜色 "${hex}"，应使用 CSS Token`,
+          `将 "${hex}" 替换为 ${suggested}`,
+        ));
       }
       return issues;
     },

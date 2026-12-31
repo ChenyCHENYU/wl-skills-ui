@@ -119,6 +119,46 @@ describe("R042 选择器分支边界", () => {
     assert.equal(issues.length, 0);
   });
 
+  it("函数尺寸区分全宽下界、条件回退和明确上限，不改写用户样式", () => {
+    const risk = (value, property = "width", selector = ".el-date-picker") => {
+      const issues = rule.checkStyle(`${selector} {\n${property}: ${value}; }`, "picker.scss", 0);
+      for (const item of issues) {
+        assert.equal(item.line, 2);
+        assert.equal(item.fixable, false);
+        assert.equal(item.manualReview, item.severity === "review");
+      }
+      return issues[0]?.severity;
+    };
+    for (const value of ["max(100%, 100vw)", "max(var(--panel), 100dvw) !important", "calc(100vw - 0px)",
+      "min(100vw, 100%)", "clamp(100vw, 75%, 760px)", "calc(max(320px, 100vw))"]) {
+      assert.equal(risk(value), "error", value);
+    }
+    for (const value of ["var(--panel-w, 100vw)", "var(--panel-w, max(100%, 100vw))", "var(--panel-w)",
+      "max(var(--panel, 100vw), 450px)", "calc(100vw - 20px)", "min(100vw, var(--cap))"]) {
+      assert.equal(risk(value), "review", value);
+    }
+    for (const value of ["auto", "fit-content", "min(100vw, 760px)", "min(40rem, max(100%, 100vw))",
+      "clamp(20rem, 100%, 40rem)"]) assert.equal(risk(value), undefined, value);
+    assert.equal(risk("max(100%, 100vw)", "width", ".el-date-editor"), undefined);
+    assert.equal(risk("max(100%, 100vw)", "inline-size", ".el-date-range-picker"), "error");
+    assert.equal(risk("max(320px, 100svh)", "block-size", ".el-month-range-picker"), "error");
+    assert.equal(risk("max(100%, 100vw)", "width", ".el-picker__popper .el-date-picker"), "review");
+    assert.equal(risk("max(100%, 100vw)", "max-width"), undefined);
+    assert.equal(risk("min(".repeat(1000) + "100vw" + ")".repeat(1000)), "review");
+  });
+
+  it("日期选择器自带弹窗归表单，独立弹窗仍需分开确认", () => {
+    const route = task => decideTask({ task, profile: "native-element" });
+    for (const task of ["修复日期范围和单日历弹窗右侧留白", "检查日期选择器的弹窗和双日历弹窗右侧空白", "检查日历弹窗", "日期范围弹窗不显示"]) {
+      const result = route(task);
+      assert.deepEqual(result.selectedSkills, ["element/el-form"]);
+      assert.ok(result.requiredRules.includes("R042"));
+    }
+    assert.equal(route("检查日期选择器弹窗，同时修复另一个弹窗").status, "ambiguous");
+    assert.equal(route("检查弹窗和单日历").status, "ambiguous");
+    assert.deepEqual(route("检查订单弹窗").selectedSkills, ["element/el-dialog"]);
+  });
+
   it("读取真实 CSS/SCSS 声明，并区分输入与嵌套单/双日历弹层", (t) => {
     const project = mkdtempSync(join(tmpdir(), "wl-picker-style-"));
     t.after(() => rmSync(project, { recursive: true, force: true }));

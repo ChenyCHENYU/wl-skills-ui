@@ -45,7 +45,7 @@ import { loadExemptConfig } from "./exempt.mjs";
 import { SFC_PARSER_MODES } from "./sfc-parser.mjs";
 import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
 import { collectChangedScanScope, scanFiles } from "./engine.mjs";
-import { beginUiCheck, finishUiCheck, fixPreviewFacts, scanFacts, integrationFacts, core } from "../bin/task-integration.mjs";
+import { beginUiCheck, finishUiCheck, fixPreviewFacts, scanFacts, integrationFacts, resolveCheckProfile, core } from "../bin/task-integration.mjs";
 
 const args = process.argv.slice(2);
 const SUBCOMMANDS = new Set(scannerCommands().map((command) => command.name));
@@ -78,12 +78,14 @@ if (!SFC_PARSER_MODES.includes(values.parser)) {
   process.exit(1);
 }
 
+const recordsCheck = ["scan", "audit", "check", "all", "fix"].includes(subcommand);
 let profileResolution;
 try {
-  profileResolution = resolveProjectProfile({
+  profileResolution = (recordsCheck ? resolveCheckProfile : resolveProjectProfile)({
     projectRoot: values.project,
     profile: values.profile || undefined,
     mode: values.mode || undefined,
+    runId: values["run-id"],
   });
 } catch (error) {
   console.error(`[wl-scan] ${error.message}`);
@@ -106,14 +108,16 @@ function runScan(
   targetDir,
   excludeDirs,
   exemptConfig,
-  fileFilter = null,
+  changedScope = null,
   scanOptions = {},
 ) {
   return scanFiles({
     targetDir,
     excludeDirs,
     exemptConfig,
-    fileFilter,
+    fileFilter: changedScope?.files,
+    projectBoundary: changedScope?.projectBoundary,
+    layoutOnly: changedScope?.layoutOnly,
     parser: scanOptions.parser || values.parser,
     projectRoot: scanOptions.projectRoot || process.cwd(),
     rules,
@@ -158,21 +162,30 @@ function applyFilters(issues) {
 
 // ── 子命令分发 ──────────────────────────────────────────────────────────
 const excludeDirs = values.exclude.split(",").map((s) => s.trim());
-const execution = ["scan", "audit", "check", "all", "fix"].includes(subcommand)
-  ? beginUiCheck(resolve(values.project), [subcommand === "check" ? "." : values.target], subcommand, values["run-id"])
-  : null;
+let execution;
+try {
+  if (recordsCheck) {
+    execution = beginUiCheck(resolve(values.project), [subcommand === "check" ? "." : values.target], subcommand, values["run-id"],
+      { applyFix: subcommand === "fix" && !values["dry-run"], profile: activeProfile.id, profileSource: profileResolution.source });
+  }
+} catch (error) {
+  console.error(`[wl-scan] ${error.message}`);
+  process.exit(1);
+}
 let executionEvidence;
 function recordUiFacts(facts) {
   executionEvidence = finishUiCheck(execution, facts);
-  console.error(core.formatStatus(core.readStatus(execution.opts)));
-  return executionEvidence;
+  const status = core.readStatus({ ...execution.opts, runId: executionEvidence.runId });
+  console.error(core.formatStatus(status));
+  return subcommand === "fix" ? { ...executionEvidence, taskValidationStatus: status.validationStatus,
+    pendingChecks: status.pendingChecks } : executionEvidence;
 }
 process.once("exit", (code) => {
   if (execution && !executionEvidence) recordUiFacts({ exitCode: code, validationStatus: "unverified", checks: [], summary: { reason: "Command stopped before checks completed" } });
 });
 let latestChangedInfo = null;
 
-function changedFileFilter(projectRoot, targetDir) {
+function changedScanScope(projectRoot, targetDir) {
   if (!values.changed) {
     latestChangedInfo = { requested: false, fallback: false };
     return null;
@@ -205,12 +218,17 @@ function changedFileFilter(projectRoot, targetDir) {
     base: values.base,
     ...(result.layoutImpact ? { layoutImpact: result.layoutImpact } : {}),
   };
-  console.error(`[wl-scan] 增量模式：扫描 ${result.files.size} 个文件（含已识别的样式引用页面）`);
+  console.error(`[wl-scan] 增量模式：扫描 ${result.files.size} 个文件`);
+  if (result.layoutImpact) console.error(`[wl-scan] R046 样式影响：${result.layoutImpact.componentCount} 个组件，${result.layoutImpact.pageCount} 个引用页面`);
   if (result.layoutImpact?.unresolvedCount) console.error(`[wl-scan] R046 待确认：${result.layoutImpact.unresolvedCount} 个样式变更无法静态定位受影响页面。${result.layoutImpact.next}`);
-  return result.files;
+  return result;
 }
 
 if (subcommand === "init") {
+  if (activeProfile.mode === "audit") {
+    console.log(`# ${activeProfile.id} 静态审计\n\n${activeProfile.description}\n\nbun run wl-ui check --project .\nbun run wl-ui scan --target src --output summary`);
+    process.exit(0);
+  }
   console.log(`# wl-skills-ui 接入指引
 
 1. 安装依赖：
@@ -262,7 +280,9 @@ if (subcommand === "check") {
   } else {
     console.log(`# wl-skills-ui 静态接入检查\n`);
     console.log(`项目根目录：${projectRoot}\n`);
-    if (!profileResolution.explicit) {
+    if (activeProfile.mode === "audit") {
+      console.log(`${activeProfile.id} · ${activeProfile.description}\n`);
+    } else if (!profileResolution.explicit) {
       console.log(
         `ℹ️ 未显式声明 profile（当前按 ${activeProfile.id} 自动识别）。使用兼容口径校验；` +
           `如需严格校验请创建 .wl-ui-profile.json 或 npx wl-ui init --profile <id>。\n`,
@@ -433,6 +453,20 @@ if (subcommand === "fix") {
     console.error(`[wl-scan] ${error.message}`);
     process.exit(1);
   }
+  // Separate the intentional write from the read-only scan. The latter must
+  // snapshot the new source and can replace only the files and rules it checks.
+  if (!values["dry-run"]) {
+    const write = execution;
+    execution = null;
+    const saved = finishUiCheck(write, { exitCode: 0, validationStatus: "unverified", checks: [], checkedFiles: [],
+      summary: { totalChanges: result.totalChanges, planHash: result.planHash, snapshotId: result.snapshotId } });
+    execution = beginUiCheck(projectRoot, [values.target], "scan", saved.runId,
+      { profile: activeProfile.id, profileSource: profileResolution.source });
+    if (execution.handle.record.planEventId !== write.handle.record.planEventId) {
+      console.error("[wl-scan] 修复后任务步骤已改变，请核对本次写入目标并重新扫描。");
+      process.exit(1);
+    }
+  }
   const verification = runScan(
     targetDir,
     excludeDirs,
@@ -445,6 +479,7 @@ if (subcommand === "fix") {
   const exitCode = values["fail-on-error"] && remainingErrors.length > 0 ? 1 : 0;
   const preview = values["dry-run"] ? describeFixPreview(result, verification, remaining) : null;
   const facts = preview ? fixPreviewFacts(preview, verification, exitCode) : { ...scanFacts(verification, remaining), exitCode };
+  if (!preview) facts.summary.afterFix = { planHash: result.planHash, totalChanges: result.totalChanges };
   const evidence = recordUiFacts(facts);
   if (values.output !== "json") {
     if (preview) {
@@ -485,7 +520,8 @@ if (subcommand === "fix") {
       ),
     );
   } else if (!preview) {
-    console.log(`\n复检：剩余 ${remaining.length} 项，其中 error ${remainingErrors.length} 项。`);
+    console.log(`\n所选范围复检后剩余 ${remaining.length} 项，其中 error ${remainingErrors.length} 项。`);
+    if (evidence.pendingChecks.length) console.log("本次任务仍待检查 " + evidence.pendingChecks.join("、") + "，请沿用同一 runId 补验。");
   }
   process.exit(exitCode);
 }
@@ -512,7 +548,7 @@ if (subcommand === "all") {
       targetDir,
       excludeDirs,
       exemptConfig,
-      changedFileFilter(projectRoot, targetDir),
+      changedScanScope(projectRoot, targetDir),
       { parser: values.parser, projectRoot },
     );
   const filtered = applyFilters(allIssues);
@@ -573,7 +609,7 @@ if (subcommand === "all") {
       targetDir,
       excludeDirs,
       exemptConfig,
-      changedFileFilter(projectRoot, targetDir),
+      changedScanScope(projectRoot, targetDir),
       { parser: values.parser, projectRoot },
     );
   const filtered = applyFilters(allIssues);

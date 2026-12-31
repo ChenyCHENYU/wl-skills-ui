@@ -28,16 +28,54 @@ function barePopper(branch) {
     );
 }
 
+// A lower bound can prove a full panel. A fixed upper bound cannot.
+// Keep the analysis local to the declaration. Never resolve user variables or run Sass.
+const FULL_WIDTH = /^100(?:\.0+)?(?:%|[dsl]?vw)$/;
+const FULL_HEIGHT = /^100(?:\.0+)?(?:%|[dsl]?vh)$/;
+const DIMENSION = /^(?:\d+\.?\d*|\.\d+)(?:px|r?em|%|[dsl]?v[hw])$/;
+const CAP = /^(?:\d+\.?\d*|\.\d+)(?:px|r?em)$/;
+
+function boundedMinimum(values, risks) {
+  if (values.some(value => CAP.test(value))) return null;
+  if (risks.every(risk => risk === "error")) return "error";
+  return risks.some(Boolean) ? "review" : null;
+}
+
+function dimensionRisk(value, full, depth = 0) {
+  if (full.test(value)) return "error";
+  if (DIMENSION.test(value) && parseFloat(value) > 0) return "review";
+  const call = /^(calc|min|max|clamp|var)\((.*)\)$/s.exec(value);
+  if (!call) return null;
+  if (depth >= 12) return "review";
+  const [, name, body] = call;
+  // A CSS variable may override even a full-viewport fallback.
+  if (name === "var") return "review";
+  if (name === "calc") {
+    const identity = body.trim().replace(/\s+[-+]\s+0(?:\.0+)?(?:px|r?em|%|[dsl]?v[hw])$/, "");
+    return dimensionRisk(identity, full, depth + 1) || "review";
+  }
+  const parts = selectorParts(body);
+  if (!parts.length) return null;
+  const risks = parts.map(part => dimensionRisk(part, full, depth + 1));
+  if (name === "min") return boundedMinimum(parts, risks);
+  if (name === "clamp") {
+    if (parts.length !== 3) return null;
+    // clamp(lo, x, hi) = max(lo, min(x, hi)); the minimum can win even over hi.
+    if (risks[0] === "error") return "error";
+    if (CAP.test(parts[0]) && CAP.test(parts[2])) return null;
+    return boundedMinimum(parts.slice(1), risks.slice(1)) || "review";
+  }
+  if (risks.includes("error")) return "error";
+  return risks.some(Boolean) ? "review" : null;
+}
+
 function pickerGeometry({ property, value }) {
-  const horizontal = /^(?:width|inline-size)$/.test(property);
-  const vertical = /^(?:height|block-size)$/.test(property);
-  if (horizontal && /^100(?:%|[dsl]?vw)$/.test(value) ||
-      vertical && /^100(?:%|[dsl]?vh)$/.test(value) ||
-      property === "position" && value === "fixed" ||
-      property === "inset" && /^0(?:px|r?em|%|[dsl]?v[hw])?$/.test(value)) return "error";
-  if ((horizontal || vertical || /^min-(?:width|inline-size|height|block-size)$/.test(property)) &&
-      /^(?:[1-9]\d*(?:\.\d+)?(?:px|r?em|%|[dsl]?v[hw])|calc\([^)]*\))$/.test(value)) return "review";
-  return null;
+  if (property === "position" && value === "fixed") return "error";
+  if (property === "inset" && /^0(?:px|r?em|%|[dsl]?v[hw])?$/.test(value)) return "error";
+  const size = /^(min-)?(width|inline-size|height|block-size)$/.exec(property);
+  if (!size) return null;
+  const risk = dimensionRisk(value, ["width", "inline-size"].includes(size[2]) ? FULL_WIDTH : FULL_HEIGHT);
+  return size[1] && risk ? "review" : risk;
 }
 
 export const formRules = [
@@ -150,9 +188,10 @@ export const formRules = [
     category: "form",
     severity: "info",
     name: "表单静态标签宽度偏小（< 150px）",
-    check(template, file, lineOffset) {
+    check(template, file, lineOffset, context) {
       const issues = [];
-      for (const tagName of ["el-form", "BaseForm", "base-form", "BaseQuery", "base-query"]) {
+      const tags = context?.profile && !context.profile.adapters.includes("base") ? ["el-form"] : ["el-form", "BaseForm", "base-form", "BaseQuery", "base-query"];
+      for (const tagName of tags) {
         for (const tag of findTags(template, tagName)) {
           const match = tag.text.match(/(?:^|\s)(?:label-width|labelWidth)\s*=\s*["'](\d+)px["']/);
           if (!match || Number(match[1]) >= 150) continue;
@@ -180,9 +219,10 @@ export const formRules = [
     category: "form",
     severity: "review",
     name: "多列表单标签宽度过大（≥ 240px）",
-    check(template, file, lineOffset) {
+    check(template, file, lineOffset, context) {
       const issues = [];
-      for (const tagName of ["el-form", "BaseForm", "base-form"]) {
+      const tags = context?.profile && !context.profile.adapters.includes("base") ? ["el-form"] : ["el-form", "BaseForm", "base-form"];
+      for (const tagName of tags) {
         for (const tag of findTags(template, tagName)) {
           const widthAttribute = tag.text.match(
             /(?:^|\s)(:)?(?:label-width|labelWidth)\s*=\s*(["'])([\s\S]*?)\2/,

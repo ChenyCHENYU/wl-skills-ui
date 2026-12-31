@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { scrollLifecycleRule } from "../rules/scrollLifecycle.mjs";
 import { scanProject } from "../engine.mjs";
+import { traceChangedStyles } from "../style-dependencies.mjs";
 import { getRuleById } from "../rules/index.mjs";
 import { runFix } from "../fix.mjs";
 import { decideTask, scanFacts } from "../../bin/task-integration.mjs";
@@ -24,6 +25,9 @@ test("R046 reports one review per real split/tab group and points to the actual 
   assert.match(issues[0].suggestion, /08-scroll-height-lifecycle\.md/);
   assert.equal(inspect(layout.replaceAll("jh-drag-row", "JhDragRow").replaceAll("el-tabs", "ElTabs").replaceAll("el-tab-pane", "ElTabPane")).length, 1);
   assert.equal(inspect(layout.replaceAll('<BaseTable render-type="agGrid" />', "<ag-grid-vue />")).length, 1);
+  for (const attr of [':render-type="\'agGrid\'"', 'v-bind:renderType="\'agGrid\'"']) {
+    assert.equal(inspect(layout.replaceAll('render-type="agGrid"', attr)).length, 1);
+  }
 });
 
 test("R046 ignores comments, attribute strings, sibling layouts, single tabs and non AG tables", () => {
@@ -33,6 +37,8 @@ test("R046 ignores comments, attribute strings, sibling layouts, single tabs and
     `<jh-drag-row><el-tabs>${pane}</el-tabs><el-tabs>${pane}</el-tabs></jh-drag-row>`,
     `<jh-drag-row><el-tabs>${pane}</el-tabs></jh-drag-row>`,
     layout.replaceAll('render-type="agGrid"', 'render-type="elTable"'),
+    layout.replaceAll('render-type="agGrid"', ':render-type="agGrid"'),
+    layout.replaceAll('render-type="agGrid"', 'title=\'看起来像 render-type="agGrid"\''),
     `<jh-drag-row>${tabs.replaceAll("<BaseTable", '<BaseTable :show="a > b"')}</jh-drag-row>`.replaceAll('render-type="agGrid"', ""),
   ]) assert.equal(inspect(source).length, 0, source);
 });
@@ -231,6 +237,107 @@ test("R046 follows Sass owner chains and keeps shared app imports pending even w
     const notice = run(cli, ["status", "--run-id", runId]);
     assert.match(notice, /待执行=0；待核验=1/);
   }
+});
+
+test("R046 共享组件样式变更追到六个引用页，只对间接页面执行布局检查", t => {
+  const root = mkdtempSync(join(tmpdir(), "wl-layout-reports-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (file, text) => writeFileSync(join(root, file), text);
+  const run = (command, args, input) => {
+    const p = spawnSync(command, args, { cwd: root, encoding: "utf8", input });
+    assert.equal(p.status, 0, p.stderr);
+    return p.stdout;
+  };
+  const component = "src/reports/components/ReportView.vue";
+  const style = "src/reports/components/ReportView.scss";
+  const pages = ["casting-daily", "eaf-daily", "ingot-daily", "morning", "refining-daily", "vod-daily"];
+  mkdirSync(join(root, "src/reports/components"), { recursive: true });
+  put("package.json", '{"private":true}');
+  put(component, '<template><section /></template><style scoped lang="scss">@import "./ReportView.scss";</style>');
+  put(style, ".report { height: 80vh; }");
+  put("src/old.css", ".el-date-picker { width: 100%; }");
+  for (const name of pages) {
+    mkdirSync(join(root, "src/reports", name));
+    const source = name === "eaf-daily" ? 'const ReportView = defineAsyncComponent(() => import("@/reports/components/ReportView.vue"))' :
+      'import ReportView from "../components/ReportView.vue"';
+    const unrelated = name === "eaf-daily" ? '<style src="../../old.css"></style><style>.el-date-picker { width: 100%; }</style>' : "";
+    put(`src/reports/${name}/index.vue`, `<template><main><ReportView/>${name === "morning" ? layout : ""}</main></template>
+      <script setup lang="ts">${source}</script>${unrelated}`);
+  }
+  put("src/Unrelated.vue", `<template>${layout}</template><script setup lang="ts">
+    import type ReportView from "./reports/components/ReportView.vue";
+    import raw from "./reports/components/ReportView.vue?raw";
+    const sample = 'import("./reports/components/ReportView.vue")';
+    // import ReportView from "./reports/components/ReportView.vue"
+  </script>`);
+  run("git", ["init", "--quiet"]);
+  run("git", ["add", "."]);
+  run("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture baseline"]);
+  put(style, ".report { height: 100%; }");
+  const options = { projectRoot: root, target: "src", profile: "legacy-jh-ag", only: "R042,R046", changedOnly: true };
+  const result = scanProject(options);
+  const impact = result.changed.layoutImpact;
+  assert.deepEqual(impact.components, [component]);
+  assert.equal(impact.componentCount, 1);
+  assert.deepEqual(impact.pages, pages.map(name => `src/reports/${name}/index.vue`));
+  assert.equal(impact.pageCount, 6);
+  assert.equal(impact.unresolvedCount, 0);
+  assert.equal(impact.status, "traced-owners-found");
+  assert.deepEqual(new Set(result.checkedFiles), new Set([component, style, "src/old.css", ...impact.pages]));
+  assert.deepEqual(result.issues.map(i => [i.rule, i.file]), [["R046", "src/reports/morning/index.vue"]]);
+  assert.equal(result.ruleExecutions.find(item => item.id === "R046").calls, 7);
+  const narrow = scanProject({ ...options, target: "src/reports/morning" });
+  assert.deepEqual(narrow.checkedFiles, ["src/reports/morning/index.vue"]);
+  assert.deepEqual(narrow.changed.layoutImpact.unresolvedStyles, [style]);
+  assert.equal(scanProject({ ...options, only: "R042" }).changed.layoutImpact, undefined);
+  const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wl_ui_scan",
+    arguments: { project: root, target: "src", profile: options.profile, only: options.only, output: "json", changedOnly: true } } };
+  const cli = JSON.parse(run(process.execPath, [new URL("../../bin/wl-ui.js", import.meta.url).pathname,
+    "scan", "--target", "src", "--profile", options.profile, "--output", "json", "--changed", "--only", options.only]));
+  const mcp = JSON.parse(run(process.execPath, [new URL("../../mcp/server.js", import.meta.url).pathname],
+    JSON.stringify(request) + "\n")).result.structuredContent;
+  assert.deepEqual(cli.changed, result.changed);
+  assert.deepEqual(mcp.changed, cli.changed);
+  assert.deepEqual(mcp.issues, cli.issues);
+  assert.deepEqual(cli.issues.map(i => i.rule), ["R046"]);
+  const edited = "src/reports/eaf-daily/index.vue";
+  put(edited, readFileSync(join(root, edited), "utf8") + "\n");
+  const direct = scanProject(options);
+  assert.deepEqual(direct.issues.filter(i => i.rule === "R042").map(i => i.file).sort(), ["src/old.css", edited]);
+});
+
+test("R046 多层引用只遍历一次，动态路径与循环只标记关联样式待查", t => {
+  const projectRoot = mkdtempSync(join(tmpdir(), "wl-layout-cycle-"));
+  t.after(() => rmSync(projectRoot, { recursive: true, force: true }));
+  const files = new Set();
+  function put(file, source) {
+    const path = join(projectRoot, file);
+    files.add(path);
+    writeFileSync(path, source);
+    return path;
+  }
+  const style = put("base.scss", ".base { height: 100%; }");
+  const other = put("other.css", "");
+  put("Other.vue", '<style src="./other.css"></style>');
+  const owner = put("Child.vue", '<style src="./base.scss"></style>');
+  const parent = put("Parent.vue", '<script setup>import Child from "./Child.vue"</script>');
+  const entry = put("Entry.vue", '<script setup>import Parent from "./Parent.vue"; import Child from "./Child.vue"</script>');
+  const trace = () => traceChangedStyles({ projectRoot, files: files.values(), styles: [style, other] }).impact;
+  const normal = trace().get(style);
+  assert.deepEqual(normal.pages, new Set([entry]));
+  assert.deepEqual(normal.components, new Set([parent, owner]));
+  assert.equal(normal.unresolved, false);
+  put("Dynamic.vue", '<script setup>const view = () => import(`./Chi${name}.vue`)</script>');
+  const dynamic = trace();
+  assert.equal(dynamic.get(style).unresolved, true);
+  assert.equal(dynamic.get(other).unresolved, false);
+  assert.deepEqual(dynamic.get(style).pages, new Set([entry]));
+  put("Dynamic.vue", "");
+  put("Child.vue", '<script setup>import Parent from "./Parent.vue"</script><style src="./base.scss"></style>');
+  const cyclic = trace();
+  assert.equal(cyclic.get(style).unresolved, true);
+  assert.equal(cyclic.get(other).unresolved, false);
+  assert.deepEqual(cyclic.get(style).pages, new Set([entry]));
 });
 
 test("R046 scan/describe/fix share the public rule, preserve source and exclude non AG profiles", t => {

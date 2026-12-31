@@ -34,10 +34,10 @@ function installedPeer(projectRoot, name, declared) {
   return { name, declared, resolution: "unresolved", installedVersion: null };
 }
 
-function unavailableManifest(reason) {
+function unavailableManifest(reason, required) {
   return [
     { id: "I004", severity: "error", ok: false, status: "failed", description: reason,
-      suggestion: "确认项目根目录及 package.json，再核对 Vue 与 Element Plus 依赖声明。",
+      suggestion: "确认项目根目录及 package.json，再核对依赖声明 " + required.join("、"),
       evidence: { manifest: "unavailable", peers: [] } },
     { id: "I005", severity: "warning", ok: false, status: "unverified",
       description: "项目依赖清单不可用，尚未判定组件版本配对。",
@@ -45,22 +45,22 @@ function unavailableManifest(reason) {
   ];
 }
 
-export function checkIntegrationPeers(root) {
+export function checkIntegrationPeers(root, required = REQUIRED_PEERS) {
   const projectRoot = realpathSync(root);
   const manifest = join(projectRoot, "package.json");
-  if (!existsSync(manifest)) return unavailableManifest("未找到项目 package.json，无法核对 peer 依赖声明。");
+  if (!existsSync(manifest)) return unavailableManifest("未找到项目 package.json，无法核对 peer 依赖声明。", required);
 
   let pkg;
   try { pkg = objectMetadata(manifest); }
-  catch { return unavailableManifest("项目 package.json 无法解析，无法核对 peer 依赖声明。"); }
-  const deps = { ...pkg.peerDependencies, ...pkg.devDependencies, ...pkg.dependencies };
+  catch { return unavailableManifest("项目 package.json 无法解析，无法核对 peer 依赖声明。", required); }
+  const deps = { ...pkg.peerDependencies, ...pkg.devDependencies, ...pkg.dependencies, ...pkg.optionalDependencies };
   const declared = (name) => typeof deps[name] === "string" && deps[name].trim() ? deps[name] : null;
   const peerCache = new Map();
   const peer = (name) => {
     if (!peerCache.has(name)) peerCache.set(name, installedPeer(projectRoot, name, declared(name)));
     return peerCache.get(name);
   };
-  const peers = REQUIRED_PEERS.map(peer);
+  const peers = required.map(peer);
   const missing = peers.filter((item) => !item.declared).map(({ name }) => name);
   const unresolved = peers.filter((item) => item.resolution !== "resolved").map(({ name, resolution }) =>
     resolution === "invalid-metadata" ? `${name}（元数据无效）` : name);
@@ -72,10 +72,11 @@ export function checkIntegrationPeers(root) {
   const checks = [{
     id: "I004", severity: peerStatus === "passed" ? "info" : "warning", ok: !missing.length,
     status: peerStatus, description, evidence: { manifest: "package.json", peers },
-    suggestion: missing.length ? "在当前项目声明 Vue 和 Element Plus 后重新检查。"
+    suggestion: missing.length ? "核对当前预设与项目依赖声明 " + missing.join("、")
       : unresolved.length ? "按项目锁文件安装或修复依赖，再重新检查本地版本。" : "",
   }];
 
+  if (!required.includes("element-plus")) return checks;
   for (const compat of listCompatVendors()) {
     const declaration = evaluateVendor(compat, Object.fromEntries(Object.keys(compat.peers).map((name) => [name, declared(name)])));
     if (declaration.verdict === "not-applicable") continue;

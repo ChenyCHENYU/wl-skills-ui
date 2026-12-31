@@ -28,7 +28,7 @@ test("Edge 与 Chrome 保持字体、数字框、表格对齐和日期弹层契�
 
   await page
     .getByTestId("picker-section")
-    .getByRole("combobox", { name: "请选择日期" })
+    .getByPlaceholder("请选择日期", { exact: true })
     .click();
   const pickerPopper = page.locator(".el-picker__popper:visible");
   const pickerPanel = pickerPopper.locator(
@@ -171,3 +171,38 @@ for (const scenario of [
     }
   });
 }
+
+test("修正宽度后交替打开单、双日历，选值回填并关闭弹层", async ({ page }) => {
+  await page.goto("/");
+  await page.addStyleTag({ content: legacyRangeStyles + "\n.query-form .el-date-editor { width: 100%; }" });
+  const single = page.getByTestId("picker-section").getByPlaceholder("请选择日期", { exact: true });
+  const range = page.getByTestId("date-range");
+  const popper = page.locator(".el-picker__popper:visible");
+  async function selectDate(dual: boolean) {
+    await (dual ? range.getByPlaceholder("开始") : single).click();
+    const panel = popper.locator(dual ? "> .el-date-range-picker" : "> .el-date-picker");
+    await expect(panel).toBeVisible();
+    const geometry = await panel.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      const body = element.querySelector(".el-picker-panel__body")!.getBoundingClientRect();
+      const grids = element.querySelectorAll(".el-date-table");
+      const rightmost = grids[grids.length - 1].getBoundingClientRect();
+      return { count: grids.length, padding: body.right - rightmost.right, gap: bounds.right - body.right };
+    });
+    expect(geometry.count).toBe(dual ? 2 : 1);
+    expect(Math.abs(geometry.gap)).toBeLessThanOrEqual(2);
+    expect(geometry.padding).toBeGreaterThanOrEqual(-2);
+    expect(geometry.padding).toBeLessThan(28);
+    const days = panel.locator(".el-date-table td.available");
+    await days.nth(5).click();
+    if (dual) await days.nth(10).click();
+    await expect(popper).toHaveCount(0);
+    if (dual) {
+      await expect(range.getByPlaceholder("开始")).not.toHaveValue("");
+      await expect(range.getByPlaceholder("结束")).not.toHaveValue("");
+    } else await expect(single).not.toHaveValue("");
+  }
+  await selectDate(false);
+  await selectDate(true);
+  await selectDate(false);
+});

@@ -1,19 +1,11 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
-import { issue, lineOf } from "./_shared.mjs";
+import { issue, lineOf, attributes } from "./_shared.mjs";
 import { literalStyleRules, selectorParts } from "./_style-blocks.mjs";
-import { directPageStyles } from "../style-dependencies.mjs";
 
 const normalize = name => name.replace(/[-_]/g, "").toLowerCase();
 const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 const VIEW_BOUNDARIES = new Set(["eltabpane", "eldialog", "eldrawer", "teleport"]);
 const HEIGHT = /^(?:height|block-size)$/;
 const BOUNDED_LENGTH = /^(?:[1-9]\d*(?:\.\d+)?(?:px|r?em|[dsl]?v[hw])|calc\([^)]*\b\d+(?:\.\d+)?[dsl]?v[hw]\b[^)]*\))$/;
-
-function attributes(text) {
-  return new Map([...text.matchAll(/\s+([^\s"'<=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)]
-    .map(([, name, doubleQuoted, singleQuoted, unquoted]) => [name, doubleQuoted ?? singleQuoted ?? unquoted]));
-}
 
 function percentHeight(text) {
   const attrs = attributes(text);
@@ -29,17 +21,20 @@ function inlineHeight(text) {
   return BOUNDED_LENGTH.test(height?.replace(/\s*!important$/, ""));
 }
 
-function pageStyles(file, context) {
-  const blocks = context?.parsed?.styles || [];
-  if (!context?.projectRoot) return blocks.map(({ text }) => text);
-  const project = realpathSync(context.projectRoot);
-  const directStyles = directPageStyles(context.parsed, resolve(project, file), project);
-  return [...blocks.map(({ text }) => text), ...directStyles.filter(existsSync).map((path) => readFileSync(path, "utf8"))];
+function usesAgGrid(text) {
+  const attrs = attributes(text);
+  for (const key of ["render-type", "renderType"]) {
+    const binding = attrs.get(":" + key) ?? attrs.get("v-bind:" + key);
+    if (binding !== undefined) return /^\s*(["'])agGrid\1\s*$/.test(binding);
+    if (attrs.get(key) === "agGrid") return true;
+  }
+  return false;
 }
 
-function boundedClasses(file, context) {
+function boundedClasses(context) {
   const heights = new Map();
-  for (const source of pageStyles(file, context)) {
+  const styles = [...(context?.parsed?.styles || []), ...(context?.linkedStyles || [])];
+  for (const { text: source } of styles) {
     for (const rule of literalStyleRules(source)) {
       if (rule.selectors.length !== 1) continue;
       for (const branch of selectorParts(rule.selectors[0])) {
@@ -73,7 +68,7 @@ function layoutCandidates(template, agEnabled) {
     }
     const node = { name, index: match.index, text };
     if (agEnabled && name === "jhdragrow") splits.set(node, new Map());
-    const isAg = agEnabled && (["aggridvue", "aggridvue3"].includes(name) || name === "basetable" && /\s(?:render-type|renderType)\s*=\s*["']agGrid["']/.test(text));
+    const isAg = agEnabled && (["aggridvue", "aggridvue3"].includes(name) || name === "basetable" && usesAgGrid(text));
     if (isAg) {
       const split = stack.findLast(parent => parent.name === "jhdragrow");
       const tabs = stack.findLast(parent => parent.name === "eltabs");
@@ -113,7 +108,7 @@ export const scrollLifecycleRule = {
     ), manualReview: true, fixable: false }));
     const nativeCandidates = [...nativeTables].filter(([, ancestors]) => ancestors.length > 1);
     if (!nativeCandidates.length) return issues;
-    const bounded = boundedClasses(file, context);
+    const bounded = boundedClasses(context);
     for (const [root, tableAncestors] of nativeCandidates) {
       const unbounded = tableAncestors.filter((ancestors) => !ancestors.some(({ text }) =>
         attributes(text).get("class")?.split(/\s+/).some((name) => bounded.has(name)),

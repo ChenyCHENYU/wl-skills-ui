@@ -6,6 +6,7 @@
     "lib": ["ES2020", "DOM"],
     "jsx": "preserve",
     "strict": true,
+    "allowJs": true,
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
@@ -15,5 +16,5 @@
     },
     "typeRoots": ["./types", "./node_modules/@types"]
   },
-  "include": ["runtime/**/*", "reference/**/*", "types/**/*"]
+  "include": ["bin/browser-layout.mjs", "runtime/**/*", "reference/**/*", "types/**/*"]
 }

@@ -287,8 +287,10 @@ describe("统一 CLI", () => {
     const installed = readFileSync(join(root, "AGENTS.md"), "utf8");
     assert.match(installed, /# Project rules/);
     assert.match(installed, /wl-skills-ui:begin/);
-    assert.match(installed, /node_modules\/@agile-team\/wl-skills-ui\/SKILL\.md/);
-    assert.ok(installed.length < 12_000, `router too large: ${installed.length}`);
+    const gateway = ".agents/skills/wl-skills-ui/SKILL.md";
+    assert.ok(installed.includes(gateway));
+    assert.match(readFileSync(join(root, gateway), "utf8"), /node_modules\/@agile-team\/wl-skills-ui\/SKILL\.md/);
+    assert.ok(Buffer.byteLength(installed) < 512, `router too large: ${installed.length}`);
 
     const update = runCli(
       ["update", "--mcp", "--project", root, "--editor", "agents-generic", "--force"],

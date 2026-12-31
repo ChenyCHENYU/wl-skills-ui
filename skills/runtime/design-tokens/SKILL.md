@@ -1,7 +1,7 @@
 ---
 description: |
   设计 Token 使用规范 Skill — 确保颜色、间距、字体全部通过 CSS 变量引用，
-  不使用任何硬编码 hex 值。包含 Token 速查表、扫描规则 R016/R017/R018 详细说明。
+  排查深色主题切换后按钮或文字看不清等配色问题。包含 Token 速查表及 R016/R017/R018。
 applyTo: "**/*.{vue,scss,css}"
 ---
 
@@ -65,19 +65,25 @@ applyTo: "**/*.{vue,scss,css}"
 
 /* R018: script 中 ECharts 等配置 */
 - color: '#4368ff'
-+ color: 'var(--el-color-primary)'  /* 或使用 CHART_COLORS.primary */
++ color: CHART_COLORS.primary  /* Canvas 需要解析后的实际颜色值 */
 ```
 
 ---
+
+## 主题切换后按钮文字看不清
+
+先对照明暗主题下按钮的文字、背景和透明度，找出覆盖它们的样式、继承来源和变量。检查正常、悬停、聚焦、禁用状态。优先使用项目现有的前景与背景语义变量，避免只修深色主题却让浅色不可读。
+
+R016、R017、R018 能定位已知硬编码颜色。没有命中时，仍须在浏览器实测切换前后的最终颜色和可读性。缺少浏览器证据时明确注明“主题对比度待验证”。只描述现象或仅要求解释时，不自动写入。
 
 ## 扫描与自动修复
 
 ```bash
 # 检测 hex 颜色违规
-npx wl-ui scan --target src --outFile color-report.md
+npx wl-ui scan --target src --only R016,R017,R018 --output summary --run-id <runId>
 
-# 自动修复（仅修已知 Token 的 hex，不修 ECharts 等特殊场景）
-npx wl-ui fix --target src
+# 仅预览已有映射的颜色替换，脚本配色需单独核对
+npx wl-ui fix --target src --only R016,R017 --dry-run --run-id <runId>
 ```
 
 ## 已覆盖的 hex 映射

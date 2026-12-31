@@ -87,3 +87,53 @@ test("public CLI and protocol honor explicit IDs, action and project scope", () 
     }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test("distinguishes symptoms, operations, and UI work on the same Vue file", () => {
+  const route = task => decideTask({ task, targets: ["src/views/index.vue"] });
+  const date = route("日期组件右边好多空白，帮我看看");
+  assert.equal(date.action.checksAllowed, true);
+  assert.ok(date.requiredRules.includes("R042"));
+  for (const task of ["查看角色列表", "查询菜单", "这次只做后端，不动前端样式",
+    "修改菜单顺序，不改页面结构", "修改角色权限", "给管理员分配菜单", "新增审批流程",
+    "帮我查字典", "上次让我修复日期，这次只看菜单权限", "检查 Vue 页面逻辑，不要扫描 UI 样式"]) {
+    assert.equal(route(task).status, "not-applicable");
+    assert.equal(route(task).action.checksAllowed, false);
+    assert.deepEqual(route(task).requiredChecks, []);
+  }
+  for (const task of ["检查角色列表的表格对齐", "检查菜单图标颜色", "修改菜单页面的布局", "检查菜单切回后滚动条异常"]) {
+    assert.notEqual(route(task).status, "not-applicable", task);
+  }
+  assert.equal(route("检查“如何修改菜单”按钮显示异常").action.mode, "inspect");
+  assert.equal(route("日期选择器右侧空白怎么修复").action.checksAllowed, false);
+});
+
+test("主题切换后的可读性问题指向设计变量，保留询问、排除项和独立阶段", () => {
+  const route = task => decideTask({ task, targets: ["src/Page.vue"], profile: "native-element" });
+  for (const task of [
+    "切换暗色主题后按钮看不清", "文字在夜间模式下太浅", "图标看不见，切到深色模式才出现",
+    "切换暗色主题后表格里的按钮看不清", "只解释深色模式下按钮对比度低的原因，不要扫描",
+  ]) {
+    const result = route(task);
+    assert.deepEqual(result.selectedSkills, ["runtime/design-tokens"], task);
+    for (const rule of ["R016", "R017", "R018"]) assert.ok(result.requiredRules.includes(rule), task);
+  }
+  for (const [task, mode, checks] of [
+    ["切换暗色主题后按钮看不清", "inspect", true],
+    ["切换暗色主题后按钮看不清，仅说明原因不要改代码", "explain", false],
+    ["只解释深色模式下按钮对比度低的原因，不要扫描", "explain", false],
+    ["修复切换暗色主题后按钮看不清的问题", "apply", true],
+  ]) {
+    const result = route(task);
+    assert.deepEqual(result.selectedSkills, ["runtime/design-tokens"], task);
+    assert.equal(result.action.mode, mode, task);
+    assert.equal(result.action.checksAllowed, checks, task);
+    assert.equal(result.action.businessWritesAuthorized, false, task);
+  }
+  assert.equal(route("切换暗色主题后按钮看不清，同时修复另一个表格分页样式").status, "ambiguous");
+  for (const task of ["深色模式下视频看不清", "切换暗色主题后按钮点击没反应", "把按钮文字改短一点",
+    "不要处理暗色主题下文字看不清的问题，只看表单"]) {
+    const result = route(task);
+    assert.equal(result.selectedSkills.includes("runtime/design-tokens"), false, task);
+    assert.equal(result.requiredRules.includes("R016"), false, task);
+  }
+});

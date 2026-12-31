@@ -101,9 +101,15 @@ describe("UI profiles", () => {
     assert.equal(manifestResolution.explicit, true);
   });
 
-  it("每个 profile 的样式与 runtime 入口都显式声明", () => {
+  it("运行时预设显式声明入口，审计预设不携带样式或运行时", () => {
     for (const profile of listProfiles()) {
       assert.ok(profile.adapters.length > 0);
+      if (profile.mode === "audit") {
+        assert.equal(profile.stylePreset, undefined);
+        assert.equal(profile.runtimePreset, undefined);
+        assert.ok(profile.skills.length && profile.peers.length);
+        continue;
+      }
       assert.match(profile.stylePreset, /^styles\/presets\//);
       assert.match(profile.runtimePreset, /^runtime\/profiles\//);
     }

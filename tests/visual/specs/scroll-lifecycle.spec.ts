@@ -1,4 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { checkJourney, measureLayout, compareLayout } from "@agile-team/wl-skills-ui/browser";
+import { browserProject } from "../receipt.ts";
 
 async function geometry(page: Page) {
   return page.evaluate(() => {
@@ -42,6 +45,8 @@ test("有数据页签与隐藏空表共存，自动刷新 20 帧高度不增长"
 test("真实页签空态、详情显隐和 KeepAlive 菜单往返恢复几何与草稿", async ({ page }) => {
   await page.getByRole("textbox", { name: "草稿" }).fill("保留订单草稿");
   const before = await geometry(page);
+  const pane = page.getByTestId("lifecycle-split");
+  const initialLayout = await pane.evaluate(measureLayout);
   await page.getByRole("tab", { name: "收款协议", exact: true }).click();
   await expect(page.locator('.el-tab-pane:not([style*="display: none"]) .ag-grid-table')).toHaveAttribute("data-wl-ui-empty-host", "");
   await expect.poll(async () => (await geometry(page)).hiddenManaged).toBe(0);
@@ -50,10 +55,26 @@ test("真实页签空态、详情显隐和 KeepAlive 菜单往返恢复几何与
   await expect.poll(() => page.locator('[data-testid="detail"] [data-wl-ui-empty-host]').count()).toBe(0);
   await page.getByRole("button", { name: "查看详情", exact: true }).click();
   await expect.poll(() => geometry(page)).toEqual(emptyGeometry);
-  await page.getByRole("button", { name: "其他菜单", exact: true }).click();
-  await expect(page.getByTestId("other-menu")).toBeVisible();
-  await page.getByRole("button", { name: "销售订单", exact: true }).click();
-  await expect.poll(() => geometry(page)).toEqual(emptyGeometry);
+  const task = browserProject(readFileSync(new URL("../src/ScrollLifecyclePage.vue", import.meta.url), "utf8"));
+  try {
+    task.cli("task", "检查切换菜单返回后的布局与草稿", "--target", task.target, "--profile", "legacy-jh-ag");
+    const other = page.getByTestId("other-menu");
+    await checkJourney(pane, other, {
+      open: async () => {
+        await page.getByRole("button", { name: "其他菜单", exact: true }).click();
+        await expect(other).toBeVisible();
+      },
+      back: async () => {
+        await page.getByRole("button", { name: "销售订单", exact: true }).click();
+        await expect.poll(() => geometry(page)).toEqual(emptyGeometry);
+      },
+      state: async () => ({ draft: await page.getByRole("textbox", { name: "草稿" }).inputValue(),
+        tab: await page.getByRole("tab", { selected: true }).innerText() }),
+    }, { ...task, scenario: "订单菜单" });
+    expect(task.status().browserReview).toMatchObject({ status: "passed", journeys: 1, withState: 1 });
+  } finally {
+    task.dispose();
+  }
   await page.getByRole("tab", { name: "收款执行明细", exact: true }).click();
   await page.getByRole("tab", { name: "子项信息", exact: true }).click();
   await expect.poll(() => geometry(page)).toEqual(before);
@@ -71,6 +92,7 @@ test("真实页签空态、详情显隐和 KeepAlive 菜单往返恢复几何与
     await roundTrip(remaining - 1);
   }
   await roundTrip(3);
+  expect(compareLayout(initialLayout, await pane.evaluate(measureLayout))).toEqual({ status: "stable", changes: [] });
   await test.info().attach("tabs-dialog-keepalive-geometry", { body: JSON.stringify({ initial: before, empty: emptyGeometry, restored: await geometry(page) }, null, 2), contentType: "application/json" });
 });
 
@@ -166,4 +188,20 @@ test("原生多表冷开、数据加载与缩放后高度和尺寸观察收敛",
   await test.info().attach("native-multitable-resize-evidence", {
     body: JSON.stringify({ initial, resized }, null, 2), contentType: "application/json",
   });
+});
+
+test("布局采样定位新增外层滚动并区分隐藏与窗口变化", async ({ page }) => {
+  const target = page.getByTestId("lifecycle-split");
+  const before = await target.evaluate(measureLayout);
+  const overflow = await page.addStyleTag({ content: ".edit-section { min-height: 200vh !important }" });
+  const change = compareLayout(before, await target.evaluate(measureLayout));
+  expect(change.status).toBe("changed");
+  expect(change.changes).toContainEqual(expect.objectContaining({ field: "parent[2].overflowY", before: 0, after: expect.any(Number) }));
+  await overflow.evaluate(el => { el.parentNode?.removeChild(el); });
+  await expect.poll(async () => compareLayout(before, await target.evaluate(measureLayout)).status).toBe("stable");
+  await page.getByText("关闭详情").click();
+  expect(compareLayout(before, await target.evaluate(measureLayout)).status).toBe("incomparable");
+  await page.getByText("查看详情").click();
+  await page.setViewportSize({ width: 970, height: 690 });
+  expect(compareLayout(before, await target.evaluate(measureLayout)).status).toBe("incomparable");
 });

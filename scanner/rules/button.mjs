@@ -1,5 +1,5 @@
 /** scanner/rules/button.mjs — 按钮规则：R004 R005 R015 R038 R041 */
-import { lineOf, issue, findTags, hasTrueBooleanAttr } from "./_shared.mjs";
+import { lineOf, issue, findTags, hasTrueBooleanAttr, attributes } from "./_shared.mjs";
 
 export const CREATE_ACTION_LABEL = /(?:新增|新建|添加|创建)(?:申请|记录|数据|客户|项目|任务|明细|行)?/;
 export const STATIC_BUTTON_ICON_BY_LABEL = [
@@ -25,20 +25,42 @@ function buttonContent(template, tag) {
   return end < 0 ? "" : template.slice(start, end);
 }
 
-function tableColumnRanges(template) {
-  const openings = findTags(template, "el-table-column")
-    .filter((tag) => !/\/\s*>$/.test(tag.text))
-    .map((tag) => ({ index: tag.index + tag.text.length, opening: true }));
-  const closings = [...template.matchAll(/<\/el-table-column\s*>/g)]
-    .map((match) => ({ index: match.index, opening: false }));
-  const boundaries = [...openings, ...closings].sort((left, right) => left.index - right.index);
+function isActionColumn(text) {
+  const attrs = attributes(text);
+  return /^(操作|操作列|操作栏|actions?)$/i.test(attrs.get("label")?.trim()) ||
+    /^(actions?|ops|operations?)$/i.test(attrs.get("prop") || attrs.get("column-key"));
+}
+
+// 一次识别操作列内的真实按钮。忽略注释、标签属性和表头中的示例。
+// 嵌套普通列、嵌套表格、弹窗边界均不可继承外层的“操作”列。
+function actionButtons(template, file) {
+  if (!/<(?:el-table-column|ElTableColumn)\b/.test(template)) return [];
+  const tokens = /<!--[\s\S]*?-->|<\/?(el-table-column|ElTableColumn|el-button|ElButton|el-table|ElTable|el-dialog|ElDialog|template)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>|<[\w.:-]+(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
   const stack = [];
-  const ranges = [];
-  for (const boundary of boundaries) {
-    if (boundary.opening) stack.push(boundary.index);
-    else if (stack.length) ranges.push({ start: stack.pop(), end: boundary.index });
+  const result = [];
+  for (const match of template.matchAll(tokens)) {
+    if (!match[1]) continue;
+    const text = match[0];
+    const name = match[1].replaceAll("-", "").toLowerCase();
+    if (text.startsWith("</")) {
+      const i = stack.findLastIndex(node => node.name === name);
+      if (i < 0) continue;
+      const node = stack[i];
+      if (name === "elbutton" && node.action) {
+        result.push({ ...node, label: template.slice(node.index + node.text.length, match.index).trim() });
+      }
+      stack.length = i;
+      continue;
+    }
+    if (text.endsWith("/>")) continue;
+    const parent = stack.at(-1);
+    const modal = name === "eldialog" || parent?.modal || /modal\.vue$/i.test(file);
+    const action = name === "eltablecolumn" ? isActionColumn(text)
+      : name === "template" ? parent?.action && !/\s(?:#header|v-slot:header)\b/.test(text)
+      : name === "elbutton" && parent?.action;
+    stack.push({ name, action, modal, text, index: match.index });
   }
-  return ranges;
+  return result;
 }
 
 export const buttonRules = [
@@ -50,14 +72,15 @@ export const buttonRules = [
     name: "操作列使用旧格式文字按钮而非 renderOps 图标系统",
     check(template, file, lineOffset) {
       const issues = [];
-      const btnPattern =
-        /<el-button\b(?![^>]*jh-op-btn)[^>]*@click="handle(?:Edit|Delete|View|Remove|Cancel|Audit|Verify)[^"]*"[^>]*>[^<]*<\/el-button>/g;
-      let m;
-      while ((m = btnPattern.exec(template)) !== null)
+      for (const tag of actionButtons(template, file)) {
+        if (!tag.label || tag.label.includes("<") || /jh-op-btn/.test(tag.text)) continue;
+        if (tag.modal && hasTrueBooleanAttr(tag.text, "link")) continue;
+        const attrs = attributes(tag.text);
+        if (!/^handle(?:Edit|Delete|View|Remove|Cancel|Audit|Verify)/.test(attrs.get("@click") || attrs.get("v-on:click"))) continue;
         issues.push(
           issue(
             file,
-            lineOf(template, m.index, lineOffset),
+            lineOf(template, tag.index, lineOffset),
             "R004",
             "button",
             "error",
@@ -65,6 +88,7 @@ export const buttonRules = [
             'defaultSlot: ({ row }) => renderOps([{ type: "edit", onClick: () => ... }])',
           ),
         );
+      }
       return issues;
     },
   },
@@ -197,9 +221,11 @@ export const buttonRules = [
     category: "button",
     severity: "warning",
     name: "按钮与 BaseToolbar 必须显式声明 size，默认使用 small",
-    check(template, file, lineOffset) {
+    check(template, file, lineOffset, context) {
       const issues = [];
-      for (const tagName of ["el-button", "ElButton", "base-toolbar", "BaseToolbar"]) {
+      const tags = ["el-button", "ElButton"];
+      if (!context?.profile || context.profile.adapters.includes("base")) tags.push("base-toolbar", "BaseToolbar");
+      for (const tagName of tags) {
         for (const tag of findTags(template, tagName)) {
           if (/(?:^|\s)(?:size|:size|v-bind:size)\s*=/.test(tag.text)) continue;
           issues.push(
@@ -227,12 +253,9 @@ export const buttonRules = [
     name: "弹窗嵌套表格操作列使用文字 el-button（应改为 jh-op-btn 图标按钮）",
     check(template, file, lineOffset) {
       const issues = [];
-      if (!file.endsWith("modal.vue")) return issues;
-      const ranges = tableColumnRanges(template);
-      for (const tag of findTags(template, "el-button")) {
-        if (!hasTrueBooleanAttr(tag.text, "link")) continue;
-        if (!ranges.some(({ start, end }) => start <= tag.index && tag.index < end)) continue;
-        if (/取消|确认|确定|关闭|保存|提交/.test(buttonContent(template, tag))) continue;
+      for (const tag of actionButtons(template, file)) {
+        if (!tag.modal || !hasTrueBooleanAttr(tag.text, "link") || /jh-op-btn/.test(tag.text)) continue;
+        if (/取消|确认|确定|关闭|保存|提交/.test(tag.label)) continue;
         issues.push(
           issue(
             file,

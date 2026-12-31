@@ -37,6 +37,53 @@ function returns(fn) {
   visit(fn.body); return result;
 }
 
+function labelState({ property: label, uncertain: labelSources, inherited }, describeSource) {
+  if (!label && !labelSources.length) return null;
+  const unknownLabel = !label || label.type !== "ObjectProperty";
+  const literal = unwrap(label?.value);
+  const suffix = literal?.type === "StringLiteral" && /[:：]\s*$/.test(literal.value);
+  const dynamicSuffix = literal?.type === "BinaryExpression" && literal.operator === "+" && literal.right.type === "StringLiteral" && /[:：]\s*$/.test(literal.right.value) || literal?.type === "TemplateLiteral" && literal.expressions.length > 0 && /[:：]\s*$/.test(literal.quasis.at(-1)?.value.cooked || "");
+  const shared = suffix && inherited ? describeSource(inherited, "label") : null;
+  return { literal, suffix, dynamicSuffix, unknownLabel, shared, labelSources };
+}
+
+function colonState({ property: colon, uncertain: colonSources, inherited }, describeSource) {
+  const uncertainAfter = colonSources.length > 0;
+  const value = unwrap(colon?.value);
+  const disabled = value?.type === "BooleanLiteral" && value.value === false && !uncertainAfter;
+  const safeColon = !disabled && !uncertainAfter && (!colon || value?.type === "BooleanLiteral" && value.value === true);
+  const shared = safeColon && inherited ? describeSource(inherited, "showColon") : null;
+  return { colon, value, disabled, safeColon, shared, colonSources };
+}
+
+function describeColonIssue(label, setting, canEdit) {
+  const { suffix, dynamicSuffix, unknownLabel, labelSources } = label;
+  const { colon, disabled, value, safeColon, colonSources } = setting;
+  const uncertainLabelAfter = labelSources.length > 0;
+  const uncertainAfter = colonSources.length > 0;
+  const sharedEdits = [label.shared, setting.shared].filter(Boolean);
+  const manualReview = (!disabled && !safeColon) || Boolean(dynamicSuffix) || uncertainLabelAfter || unknownLabel || !canEdit || sharedEdits.length > 0;
+  const names = (entries) => entries.map(({ source, line }) => `${source}（第 ${line} 行）`).join("、");
+  const reasons = [
+    ...(uncertainLabelAfter ? [`展开或计算属性 ${names(labelSources)} 可能提供或覆盖 label 文本`] : unknownLabel ? ["无法静态确定 label 文本"] : []),
+    ...(!disabled ? [uncertainAfter ? `后续展开 ${names(colonSources)} 可能覆盖 showColon` : colon && value?.type !== "BooleanLiteral" ? "showColon 为动态值，无法确定为 false" : "平台字段未明确关闭 showColon，原生控件可能直接拼接冒号"] : []),
+    ...(suffix || dynamicSuffix ? ["字段 label 文本末尾自带冒号，CSS 无法消除文本后缀"] : []),
+    ...(sharedEdits.length ? [`${names(sharedEdits)} 来自共享对象，请在当前字段确认覆盖方式`] : []),
+  ];
+  const reviewSources = [...labelSources, ...colonSources, ...sharedEdits];
+  return { manualReview, reasons, reviewSources };
+}
+
+function addColonEdits(edits, object, code, offset, { safeColon, colon }, { suffix, literal }) {
+  if (safeColon && colon) edits.push({ start: offset + colon.value.start, end: offset + colon.value.end, text: "false" });
+  else if (safeColon) {
+    const leading = code.slice(object.start + 1, object.properties[0].start);
+    const spacing = leading.match(/\r?\n([\t ]*)/);
+    edits.push({ start: offset + object.start + 1, end: offset + object.start + 1, text: spacing ? `${leading.includes("\r\n") ? "\r\n" : "\n"}${spacing[1]}showColon: false,` : " showColon: false," });
+  }
+  if (suffix) edits.push({ start: offset + literal.start, end: offset + literal.end, text: JSON.stringify(literal.value.replace(/[:：](\s*)$/, "$1")) });
+}
+
 export function analyzeFormColon(source, { filename = "source.ts", parsed } = {}) {
   const vue = filename.toLowerCase().endsWith(".vue");
   const blocks = vue ? [...(parsed || parseVueSfc(source, { filename, mode: "fast" })).scripts] : [{ text: source, offset: 0, lang: extname(filename).slice(1) }];
@@ -52,22 +99,15 @@ export function analyzeFormColon(source, { filename = "source.ts", parsed } = {}
     const spreadBindings = new Map(), otherUses = new Set();
     let shadowedUndefined = false;
     const bind = (name, value) => bindings.set(name, bindings.has(name) ? null : value);
-    walk(unit.ast, (node, parent) => {
-      if (parent) parents.set(node, parent);
-      if (node.type === "ImportSpecifier" && ITEM_TYPES.has(keyName(node.imported))) types.add(node.local.name);
-      if (node.type === "AssignmentExpression" && node.left.type === "Identifier") reassigned.add(node.left.name);
-      if (node.type === "TSTypeAliasDeclaration") aliases.set(node.id.name, node.typeAnnotation);
-      if (node.type === "VariableDeclarator" && node.id.type === "Identifier") {
-        bind(node.id.name, node.init);
-        declarations.set(node.id.name, node);
-      }
-      if (node.type === "FunctionDeclaration" && node.id) bind(node.id.name, node);
+    function collectReferences(node, parent) {
       if (node.type === "Identifier" && parent && parent.id !== node &&
         (parent.computed || parent.key !== node || parent.value === node) && parent.type !== "SpreadElement") {
         let owner = parent;
         while (unwrap(owner) !== owner) owner = parents.get(owner);
         if (owner?.type !== "SpreadElement") otherUses.add(node.name);
       }
+    }
+    function collectShadowedNames(node) {
       if (/^Import.*Specifier$/.test(node.type) && node.local) shadowedHelpers.add(node.local.name);
       for (const param of node.params || (node.type === "CatchClause" ? [node.param] : [])) walk(param, child => {
         if (child.type === "Identifier") shadowedHelpers.add(child.name);
@@ -79,6 +119,19 @@ export function analyzeFormColon(source, { filename = "source.ts", parsed } = {}
         });
         if (node.local?.name === "undefined" || node.id?.name === "undefined") shadowedUndefined = true;
       }
+    }
+    walk(unit.ast, (node, parent) => {
+      if (parent) parents.set(node, parent);
+      if (node.type === "ImportSpecifier" && ITEM_TYPES.has(keyName(node.imported))) types.add(node.local.name);
+      if (node.type === "AssignmentExpression" && node.left.type === "Identifier") reassigned.add(node.left.name);
+      if (node.type === "TSTypeAliasDeclaration") aliases.set(node.id.name, node.typeAnnotation);
+      if (node.type === "VariableDeclarator" && node.id.type === "Identifier") {
+        bind(node.id.name, node.init);
+        declarations.set(node.id.name, node);
+      }
+      if (node.type === "FunctionDeclaration" && node.id) bind(node.id.name, node);
+      collectReferences(node, parent);
+      collectShadowedNames(node);
     });
     function itemType(node, depth = 0) {
       if (!node || depth > 6) return false;
@@ -213,39 +266,13 @@ export function analyzeFormColon(source, { filename = "source.ts", parsed } = {}
       }
 
       inspectProperties(object);
-      const { property: label, inherited: labelOrigin, uncertain: labelSources } = fields.get("label");
-      const { property: colon, inherited: colonOrigin, uncertain: colonSources } = fields.get("showColon");
-      if (!label && !labelSources.length) return;
-      const unknownLabel = !label || label.type !== "ObjectProperty";
-      const uncertainAfter = colonSources.length > 0;
-      const uncertainLabelAfter = labelSources.length > 0;
-      const value = unwrap(colon?.value);
-      const disabled = value?.type === "BooleanLiteral" && value.value === false && !uncertainAfter;
-      const literal = unwrap(label?.value);
-      const suffix = literal?.type === "StringLiteral" && /[:：]\s*$/.test(literal.value);
-      const dynamicSuffix = literal?.type === "BinaryExpression" && literal.operator === "+" && literal.right.type === "StringLiteral" && /[:：]\s*$/.test(literal.right.value) || literal?.type === "TemplateLiteral" && literal.expressions.length > 0 && /[:：]\s*$/.test(literal.quasis.at(-1)?.value.cooked || "");
-      if (disabled && !suffix && !dynamicSuffix && !uncertainLabelAfter && !unknownLabel) return;
-      const safeColon = !disabled && !uncertainAfter && (!colon || value?.type === "BooleanLiteral" && value.value === true);
-      const sharedEdits = [...(suffix && labelOrigin ? [describeSource(labelOrigin, "label")] : []),
-        ...(safeColon && colonOrigin ? [describeSource(colonOrigin, "showColon")] : [])];
-      const manualReview = (!disabled && !safeColon) || Boolean(dynamicSuffix) || uncertainLabelAfter || unknownLabel || !canEdit || sharedEdits.length > 0;
-      const names = (entries) => entries.map(({ source, line }) => `${source}（第 ${line} 行）`).join("、");
-      const reasons = [
-        ...(uncertainLabelAfter ? [`展开或计算属性 ${names(labelSources)} 可能提供或覆盖 label 文本`] : unknownLabel ? ["无法静态确定 label 文本"] : []),
-        ...(!disabled ? [uncertainAfter ? `后续展开 ${names(colonSources)} 可能覆盖 showColon` : colon && value?.type !== "BooleanLiteral" ? "showColon 为动态值，无法确定为 false" : "平台字段未明确关闭 showColon，原生控件可能直接拼接冒号"] : []),
-        ...(suffix || dynamicSuffix ? ["字段 label 文本末尾自带冒号，CSS 无法消除文本后缀"] : []),
-        ...(sharedEdits.length ? [`${names(sharedEdits)} 来自共享对象，请在当前字段确认覆盖方式`] : []),
-      ];
-      const reviewSources = [...labelSources, ...colonSources, ...sharedEdits];
+      const label = labelState(fields.get("label"), describeSource);
+      if (!label) return;
+      const setting = colonState(fields.get("showColon"), describeSource);
+      if (setting.disabled && !label.suffix && !label.dynamicSuffix && !label.labelSources.length && !label.unknownLabel) return;
+      const { manualReview, reasons, reviewSources } = describeColonIssue(label, setting, canEdit);
       issues.push({ ...issue(filename, lineOf(source, id), "R045", "vendor-base", manualReview ? "review" : "error", reasons.join("；"), manualReview ? "按给出的行号核对展开后的 label 与 showColon，保留业务动态语义" : "在当前平台字段对象显式设置 showColon:false，去掉静态 label 末尾冒号；先 dry-run 再按计划修复并复扫"), manualReview, fixable: !manualReview, ...(reviewSources.length ? { reviewSources } : {}) });
-      if (manualReview) return;
-      if (safeColon && colon) edits.push({ start: offset + colon.value.start, end: offset + colon.value.end, text: "false" });
-      else if (safeColon) {
-        const leading = code.slice(object.start + 1, object.properties[0].start);
-        const spacing = leading.match(/\r?\n([\t ]*)/);
-        edits.push({ start: offset + object.start + 1, end: offset + object.start + 1, text: spacing ? `${leading.includes("\r\n") ? "\r\n" : "\n"}${spacing[1]}showColon: false,` : " showColon: false," });
-      }
-      if (suffix) edits.push({ start: offset + literal.start, end: offset + literal.end, text: JSON.stringify(literal.value.replace(/[:：](\s*)$/, "$1")) });
+      if (!manualReview) addColonEdits(edits, object, code, offset, setting, label);
     }
     walk(unit.ast, node => {
       let candidates = [];

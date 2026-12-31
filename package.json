@@ -1,6 +1,6 @@
 {
   "name": "@agile-team/wl-skills-ui",
-  "version": "1.22.5",
+  "version": "1.23.1",
   "description": "企业级 UI 风格对齐框架 — Vue + Element Plus 双模式、任务路由与真实检查回执（tokens / element / vendors / layouts / runtime / scanner / fixer / skills）",
   "type": "module",
   "main": "./es/index.js",
@@ -9,6 +9,10 @@
     ".": {
       "import": "./es/index.js",
       "types": "./es/index.d.ts"
+    },
+    "./browser": {
+      "types": "./bin/browser.d.mts",
+      "import": "./bin/browser.mjs"
     },
     "./runtime": {
       "import": "./es/index.js",
@@ -61,7 +65,7 @@
     "sync:tokens": "node -e \"import('fs').then(fs=>fs.copyFileSync('design/tokens/base.css','dist/tokens.css'))\"",
     "test": "node --test scanner/__tests__/*.test.mjs runtime/__tests__/*.test.mjs bin/__tests__/*.test.mjs",
     "test:visual": "playwright test --config tests/visual/playwright.config.ts",
-    "test:visual:contracts": "playwright test --config tests/visual/playwright.config.ts tests/visual/specs/browser-compat.spec.ts tests/visual/specs/scroll-lifecycle.spec.ts tests/visual/specs/scrollbar-contract.spec.ts",
+    "test:visual:contracts": "playwright test --config tests/visual/playwright.config.ts tests/visual/specs/browser-compat.spec.ts tests/visual/specs/scroll-lifecycle.spec.ts tests/visual/specs/scrollbar-contract.spec.ts tests/visual/specs/robot.spec.ts tests/visual/specs/layout-evidence.spec.ts",
     "test:visual:ui": "playwright test --config tests/visual/playwright.config.ts --ui",
     "test:visual:update": "playwright test --config tests/visual/playwright.config.ts --update-snapshots",
     "check:scss": "node scripts/check-scss.mjs",
@@ -100,6 +104,7 @@
     "skills",
     "templates",
     "bin",
+    "!bin/__tests__/**",
     "mcp",
     "reference",
     "examples",
@@ -142,6 +147,9 @@
     "vue": ">=3.2"
   },
   "peerDependenciesMeta": {
+    "element-plus": {
+      "optional": true
+    },
     "@element-plus/icons-vue": {
       "optional": true
     }

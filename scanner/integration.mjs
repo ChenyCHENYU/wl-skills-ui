@@ -68,6 +68,7 @@ function runtimeImports(source, typescript) {
  * @returns {Array<{id, severity, ok, description, suggestion}>}
  */
 export function checkIntegration(projectRoot, resolution) {
+  if (resolution.profile?.mode === "audit") return checkIntegrationPeers(projectRoot, resolution.profile.peers);
   const profile = resolution.explicit ? resolution.profile : null;
   const checks = [];
 

@@ -337,6 +337,13 @@ const profileIds = new Set();
 for (const profile of listProfiles()) {
   if (profileIds.has(profile.id)) errors.push(`profiles.json: 重复 profile ${profile.id}`);
   profileIds.add(profile.id);
+  if (profile.mode === "audit") {
+    if (profile.stylePreset || profile.runtimePreset || !profile.skills?.length || !profile.peers?.length ||
+        !profile.skills.every(id => existsSync(join(root, "skills", id, "SKILL.md")))) {
+      errors.push(`profiles.json: 静态预设 ${profile.id} 应声明有效的技能、依赖且不加载样式或运行时`);
+    }
+    continue;
+  }
   const stylePath = join(root, `${profile.stylePreset}.scss`);
   const runtimePath = join(
     root,

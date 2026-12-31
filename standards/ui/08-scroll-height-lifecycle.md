@@ -15,6 +15,8 @@
 
 ## 必验操作链
 
+已有 Playwright 用例可用 [checkJourney 记录菜单往返](../../docs/visual-regression.md#跨页返回与状态恢复)，确认已进入其他页面，再核对返回后的高度、滚动锁与草稿。只比较弹层开关前后几何时使用 [checkLayout](../../docs/visual-regression.md#项目自己的菜单往返测试)。同一任务的 CLI 和 MCP 能分别回查各场景。目标隐藏或视口变化时，重新稳定窗口后再测。
+
 | 场景 | 操作 | 通过条件 |
 |---|---|---|
 | 有数据与隐藏空表 | 当前子项有数据，其他两个页签为空；反复刷新 20 次 | 隐藏页签没有空态预算，当前 pane 高度和滚动范围稳定 |
@@ -27,6 +29,8 @@
 
 复用同一个任务 runId 执行 `wl-ui scan --project <项目> --target <页面目录> --only R046 --output compact-v2 --run-id <id>`，用 `wl-ui rules describe R046` 查看同源规则。扫描后按上述链路保存浏览器记录，再复扫并执行 `wl-ui status --run-id <id>`。扫描回执只证明扫描执行，运行时几何必须有单独证据；没有实测时明确标记未验证。
 
-增量检查可从 `--target src --changed --base <git-base> --only R042,R045,R046` 开始。R046 在项目内追踪静态样式引用，支持脚本的静态 import、`<style src>`、Sass 的 `@use` / `@forward` / `@import`、相对路径及常见的 `@/` 源码路径。扫描结果的 `changed.layoutImpact.pages` 和 `pageCount` 显示纳入目标范围的 Vue 页面。样式同时被普通脚本加载、涉及范围外页面或达到搜索上限时，`unresolvedStyles` 和 `unresolvedCount` 仍保留其待验证状态。按可能受影响的页面补浏览器验收。
+增量检查可用 `wl-ui scan --target src --changed --base <git-base> --only R042,R045,R046 --output json`。R046 追踪脚本的静态 import、`<style src>`、Sass 的 `@use` / `@forward` / `@import`，再沿 Vue 脚本的本地 `.vue` 导入和固定路径 `import()` 找到上层页面。支持相对路径、`@/` 和项目根路径。只因组件样式受影响的上层页面仅补查 R046，页面本身有改动时仍执行已选规则。
+
+查看 `changed.layoutImpact` 中的 `components` / `componentCount` 和 `pages` / `pageCount`。例如一个报表组件被六个页面引用，需在六个页面分别验证，不能只看组件。路径列表为限长预览，数量按实际定位结果计算。共享脚本、跨扫描范围、循环、可关联的动态模板路径或超出追踪上限会保留 `unresolvedStyles` / `unresolvedCount`。静态引用链的端点并非已验证的路由，自动注册、变量路径和自定义别名必须结合真实入口复核。
 
 包内浏览器回归 `tests/visual/specs/scroll-lifecycle.spec.ts` 使用真实 Vue KeepAlive、Element Plus 页签和 AG 结构 fixture，验证公共运行时。它不代替目标项目的真实 AG Grid 版本、宿主和业务数据验收。

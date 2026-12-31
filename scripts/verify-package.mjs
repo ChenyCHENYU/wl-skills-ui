@@ -78,6 +78,9 @@ function verifyViteDefineCompatibility() {
   const browserBundles = collectFiles(join(root, "es"), [".js"]);
   for (const file of browserBundles) {
     const content = readFileSync(file, "utf8");
+    if (/(?:from|import)\s*["'](?:element-plus|@element-plus\/icons-vue)(?:\/|["'])/.test(content)) {
+      errors.push(`${file.slice(root.length + 1)}: 公共运行时不能静态依赖可选的 Element Plus 组件或图标包`);
+    }
     if (/\bprocess\.env\.NODE_ENV\b/.test(content)) {
       errors.push(
         `${file.slice(root.length + 1)}: 浏览器产物含 process.env.NODE_ENV，Vite 4 开发转换可能破坏成员访问语法`,

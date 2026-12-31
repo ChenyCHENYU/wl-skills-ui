@@ -13,6 +13,7 @@
  *   - el-table 普通数据列: 缺 overflow tooltip → 添加
  *   - <style>/<template> 内可映射 hex 颜色      → 替换为 var(--el-color-*)
  */
+import { resolveProjectProfile } from "../standards/profiles-loader.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -21,6 +22,7 @@ import { TOKEN_MAP, hasTrueBooleanAttr } from "./rules/_shared.mjs";
 import { CREATE_ACTION_LABEL, STATIC_BUTTON_ICON_BY_LABEL } from "./rules/button.mjs";
 import { getRules } from "./rules/index.mjs";
 import { walkSourceFiles, sourceExtensions } from "./engine.mjs";
+import { createProjectBoundary } from "./project-boundary.mjs";
 import { fixFormColon } from "./rules/formColon.mjs";
 import { loadExemptConfig } from "./exempt.mjs";
 import { parseVueSfc } from "./sfc-parser.mjs";
@@ -151,7 +153,7 @@ function addAttrIfMissing(
   return { text: newTag, changed: true };
 }
 
-function fixTemplateAttrs(content, enabledRules) {
+function fixTemplateAttrs(content, enabledRules, profile) {
   const tagPattern = new RegExp(
     `<(${Object.keys(FIXES)
       .sort((a, b) => b.length - a.length)
@@ -174,7 +176,8 @@ function fixTemplateAttrs(content, enabledRules) {
     result += content.slice(pos, m.index);
     const tagName = m[1];
     let { text, end } = parseTag(content, m.index, tagName);
-    const fixes = FIXES[tagName].filter(({ rule }) => enabledRules.has(rule));
+    const fixes = /^(?:base-toolbar|BaseToolbar)$/.test(tagName) && !profile.adapters.includes("base")
+      ? [] : FIXES[tagName].filter(({ rule }) => enabledRules.has(rule));
     if (tagName === "el-table-column" && text.includes('type="selection"')) {
       if (enabledRules.has("R014")) {
         fixes.push({ rule: "R014", attr: "header-align", value: "center" });
@@ -353,14 +356,16 @@ export function runFix({
   dryRun = false,
   projectRoot,
   noSnapshot = false,
-  profile = "native-element",
+  profile: inputProfile,
   only,
   skip,
   expectedPlanHash,
   exemptConfig,
 }) {
   const enabledRules = new Set(FIXED_RULE_IDS);
-  const applicableRules = getRules({ profile });
+  const { profile: effective } = resolveProjectProfile({ projectRoot, profile: inputProfile });
+  const profile = effective.id;
+  const applicableRules = getRules({ projectRoot, profile });
   const profileRules = new Set(applicableRules.map(({ id }) => id));
   for (const rule of [...enabledRules]) {
     if (!profileRules.has(rule)) enabledRules.delete(rule);
@@ -382,10 +387,11 @@ export function runFix({
 
   // 第一遍：收集所有需要改动的文件及其内容
   const root = projectRoot || resolve(target, "..");
+  const projectBoundary = createProjectBoundary(root);
   const exempt = exemptConfig || loadExemptConfig(root);
   const pending = [];
   const extensions = sourceExtensions(applicableRules.filter(rule => enabledRules.has(rule.id)));
-  for (const filePath of walkSourceFiles(target, exclude, root, extensions)) {
+  for (const filePath of walkSourceFiles(target, exclude, root, extensions, null, projectBoundary)) {
     totalFiles++;
     const relPath = relative(root, filePath).replace(/\\/g, "/");
     if (exempt.isExempt(relPath)) continue;
@@ -407,20 +413,19 @@ export function runFix({
     };
 
     if (filePath.endsWith(".vue")) {
-      collect(fixTemplateAttrs(content, activeRules));
-
-      if (activeRules.has("R012")) {
-        collect(fixDialogTableEmpty(content), "R012");
+      const { template } = parseVueSfc(original, { mode: "fast" });
+      if (template.offset > 0) {
+        const body = template.text.split(/(<!--[\s\S]*?-->)/g).map(fragment => {
+          if (!fragment || fragment.startsWith("<!--")) return fragment;
+          content = fragment;
+          collect(fixTemplateAttrs(content, activeRules, effective));
+          if (activeRules.has("R012")) collect(fixDialogTableEmpty(content), "R012");
+          if (activeRules.has("R038")) collect(fixPrimaryActionButtons(content), "R038");
+          if (activeRules.has("R043")) collect(fixSemanticButtonIcons(content), "R043");
+          return content;
+        }).join("");
+        content = original.slice(0, template.offset) + body + original.slice(template.offset + template.text.length);
       }
-
-      if (activeRules.has("R038")) {
-        collect(fixPrimaryActionButtons(content), "R038");
-      }
-
-      if (activeRules.has("R043")) {
-        collect(fixSemanticButtonIcons(content), "R043");
-      }
-
       collect(fixHexColors(content, activeRules));
     }
     if (activeRules.has("R045")) collect(fixFormColon(content, { filename: relPath }), "R045");
@@ -490,6 +495,7 @@ export function runFix({
 
   return {
     totalFiles,
+    separatedProjects: projectBoundary.summary(),
     changedFiles,
     totalChanges,
     changesByRule,

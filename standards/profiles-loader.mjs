@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getRule } from "./rules-loader.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROFILE_PATH = join(__dirname, "profiles.json");
@@ -11,7 +12,7 @@ let cache = null;
  * 严格校验（check I002/I003 等）。依赖自动识别仅用于 skill 过滤与建议，
  * 不作为执法依据——避免升级后把本来绿灯的存量项目判红（1.13 兼容承诺）。
  */
-const EXPLICIT_SOURCES = new Set(["argument", "config", "manifest"]);
+const EXPLICIT_SOURCES = new Set(["argument", "config", "manifest", "wlSkills", "task"]);
 
 export function loadProfiles() {
   cache ??= JSON.parse(readFileSync(PROFILE_PATH, "utf8"));
@@ -26,6 +27,36 @@ export function getProfile(id) {
   return listProfiles().find((profile) => profile.id === id) || null;
 }
 
+// 安装、路由和扫描报告共享同一份厂商能力映射。
+const vendorAdapters = new Map(JSON.parse(readFileSync(
+  join(__dirname, "../skills/_meta/_compat/vendors.json"), "utf8",
+)).vendors.map(vendor => [vendor.skill, vendor.id]));
+vendorAdapters.set("vendors/unknown-wrapper", "custom");
+
+export function supportsSkill(profile, id) {
+  if (profile?.skills) return profile.skills.includes(id);
+  if (profile && id.startsWith("projects/")) return false;
+  if (!profile || !id.startsWith("vendors/")) return true;
+  return Boolean(profile.adapters?.includes(vendorAdapters.get(id)));
+}
+
+function projectBinding(root, pkg) {
+  const fallback = join(root, ".wl-skills/config.json");
+  const direct = Object.hasOwn(pkg, "wlSkills");
+  const configured = direct ? pkg.wlSkills : readJson(fallback);
+  if ((direct || existsSync(fallback)) && (!configured || typeof configured !== "object" || Array.isArray(configured))) {
+    throw new Error((direct ? "package.json 的 wlSkills" : ".wl-skills/config.json") + " 需要有效的 JSON 对象");
+  }
+  const ui = configured?.ui;
+  if (ui === undefined) return { kit: configured?.kit?.profile };
+  if (!ui || Array.isArray(ui) || typeof ui !== "object") throw new Error("wlSkills.ui 必须是对象");
+  const invalid = Object.keys(ui).filter(key => key !== "profile");
+  if (invalid.length) throw new Error("不支持的 wlSkills.ui 配置项 " + invalid.join("、") + "，请用 wl-ui profiles 核对可选预设");
+  const selected = getProfile(ui.profile);
+  if (!selected) throw new Error("wlSkills.ui.profile 未声明或无效，请用 wl-ui profiles 核对可选预设");
+  return { ui: selected };
+}
+
 function readJson(path) {
   try {
     // Windows 编辑器/PowerShell 写入的 JSON 常带 UTF-8 BOM，剥掉再解析。
@@ -38,14 +69,20 @@ function readJson(path) {
 
 export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {}) {
   const root = resolve(projectRoot);
-  if (profile) {
+  const pkg = readJson(join(root, "package.json")) || {};
+  const { ui: binding, kit } = projectBinding(root, pkg);
+  if (binding && profile && binding.id !== profile) {
+    throw new Error(`--profile ${profile} 与项目 wlSkills.ui.profile ${binding.id} 不一致，请先核对项目预设`);
+  }
+  if (profile && !binding) {
     const selected = getProfile(profile);
     if (!selected) throw new Error(`未知 UI profile：${profile}`);
     return { profile: selected, source: "argument", explicit: true };
   }
 
-  const pkg = readJson(join(root, "package.json")) || {};
-  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies };
+  const hasLegacy =
+    Boolean(deps["@jhlc/jh-ui"] || deps["common-core"] || deps["@jhlc/common-core"]);
   const hasAg =
     [
       "ag-grid-community",
@@ -54,12 +91,13 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
       "ag-grid-vue3",
     ].some((name) => Boolean(deps[name])) ||
     // 平台子应用的 AG Grid 经 Module Federation 远程（agGridApp）提供，
-    // 不会出现在 package.json 里；联邦插件依赖即视为 AG 可用形态。
-    Boolean(deps["@originjs/vite-plugin-federation"]);
-  if (mode === "native") {
+    // 仅有联邦插件无法证明项目采用了 JH。
+    (hasLegacy && Boolean(deps["@originjs/vite-plugin-federation"]));
+  if (binding && mode && mode !== binding.mode) throw new Error(`--mode ${mode} 与 wlSkills.ui.profile ${binding.id} 不一致`);
+  if (!binding && mode === "native") {
     return { profile: getProfile("native-element"), source: "mode", explicit: false };
   }
-  if (mode === "skin") {
+  if (!binding && mode === "skin") {
     return {
       profile: getProfile(hasAg ? "legacy-jh-ag" : "legacy-jh-element"),
       source: "mode",
@@ -78,8 +116,11 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
     }
     const selected = getProfile(configured);
     if (!selected) throw new Error(`${configPath} 声明了未知 profile：${configured}`);
-    return { profile: selected, source: "config", explicit: true };
+    if (binding && binding.id !== selected.id) throw new Error(`wlSkills.ui.profile ${binding.id} 与 .wl-ui-profile.json ${selected.id} 冲突，请保留一致的预设`);
+    if (!binding) return { profile: selected, source: "config", explicit: true };
   }
+
+  if (binding) return { profile: binding, source: "wlSkills", explicit: true };
 
   // 安装清单里的 profile 由 wl-ui init 在用户显式 --profile 时写入，
   // 同样视为显式声明；自动识别的安装不写该字段。
@@ -94,6 +135,11 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
     return { profile: selected, source: "manifest", explicit: true };
   }
 
+  // UI 自身显式声明优先。共享表单库、单个表格依赖和项目名都不能决定设计体系。
+  if (kit === "robot-admin" || ((!kit || kit === "common") && !hasLegacy && !deps["element-plus"] &&
+      deps["naive-ui"] && deps["@robot-admin/naive-ui-components"])) {
+    return { profile: getProfile("robot-admin"), source: kit === "robot-admin" ? "kit" : "dependencies", explicit: false };
+  }
   if (hasAg) {
     return {
       profile: getProfile("legacy-jh-ag"),
@@ -102,8 +148,6 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
     };
   }
 
-  const hasLegacy =
-    Boolean(deps["@jhlc/jh-ui"] || deps["common-core"] || deps["@jhlc/common-core"]);
   return {
     profile: getProfile(hasLegacy ? "legacy-jh-element" : "native-element"),
     source: hasLegacy ? "dependencies" : "default",
@@ -112,9 +156,20 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
 }
 
 export function ruleEnabledForProfile(rule, profileId) {
-  return !Array.isArray(rule.profiles) || rule.profiles.includes(profileId);
+  if (Array.isArray(rule.profiles)) return rule.profiles.includes(profileId);
+  // 旧内置规则按既有 Element 系列发布，其他体系逐条声明适用范围。
+  return getProfile(profileId)?.mode !== "audit" || !getRule(rule.id);
 }
 
 export function isExplicitProfileSource(source) {
   return EXPLICIT_SOURCES.has(source);
+}
+
+// 同一条规则可能同时约束原生控件和平台组件，文档只投影本预设的对象。
+export function ruleForProfile(rule, profile) {
+  if (!profile) return rule;
+  const applies = target =>
+    (profile.adapters.includes("base") || !/\bBase(?:Form|Query|Table|Toolbar)\b|base-toolbar/i.test(target)) &&
+    (profile.adapters.includes("ag-grid") || !/ag-?grid/i.test(target));
+  return { ...rule, skills: rule.skills?.filter(id => supportsSkill(profile, id)), appliesTo: rule.appliesTo?.filter(applies) };
 }

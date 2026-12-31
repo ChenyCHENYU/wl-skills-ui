@@ -2,7 +2,8 @@
 name: wl-skills-ui
 description: |
   Only for PC Vue admin projects that adopted wl-skills-ui; excludes mobile and unadopted projects.
-  Audit and align Vue 3 + Element Plus enterprise UI projects with deterministic
+  Audit Robot_Admin projects using their own theme and Naive UI components.
+  Align Vue 3 + Element Plus enterprise UI projects with deterministic
   scanning, profile-aware fixes, design tokens, vendor adapters, and runtime guards.
   Use for UI consistency, legacy skin migration, rule diagnostics, or safe UI fixes.
 ---
@@ -18,7 +19,7 @@ do not reconstruct them from memory or duplicate their wording.
 
 ## Start here
 
-Start every task with `npx wl-ui task "<task>" --target <path>`. Read the selected canonical Skill and required rules only after resolving ambiguous/gap/needs-context or missing own assets. A match is a plan, not evidence of execution. Use the returned `--run-id` (or `WL_TASK_RUN_ID`) for real CLI/MCP tools and finish with `npx wl-ui status --run-id <id>`. Reuse the same ID across installed applicable packages without installing unused sibling packages. Report execution and validation separately, including skipped checks and stale evidence; host discovery/reading remain unverified without host events.
+For questions about usage, use the local `wl-ui route` or `wl_ui_route` and stop at explanation. Start an actual check or change with `wl-ui task "<task>" --target <path>` or `wl_ui_task`. Read the selected canonical Skill and required rules only after resolving ambiguous/gap/needs-context or missing own assets. A match is a plan, not evidence of execution. Use the returned `--run-id` (or `WL_TASK_RUN_ID`) for real CLI/MCP tools and finish with `wl-ui status --run-id <id>` or `wl_ui_status`. Reuse the same ID across installed applicable packages without installing unused sibling packages. Report execution and validation separately, including skipped checks and stale evidence; host discovery/reading remain unverified without host events.
 
 ```bash
 # Small summary first; does not modify files
@@ -39,11 +40,14 @@ When MCP is available, prefer `wl_ui_scan`, `wl_ui_describe_rule`, and
 
 ## Profiles
 
-Profiles compose capabilities and vendor adapters. Prefer an explicit project
-`.wl-ui-profile.json`; otherwise let the scanner detect and report a profile.
+Check `wl-ui rules list --project .` for the current project's rule set.
+An explicit UI profile can come from `wlSkills.ui.profile`, `.wl-ui-profile.json`
+or a previous explicit install. Keep declarations consistent. In auto mode UI
+can follow Kit's `robot-admin` binding or recognize the project dependencies.
 
 | Profile | Use |
 | --- | --- |
+| `robot-admin` | Review colors, button labels and icons, form and table bindings, modal and drawer visibility and responsive grids. Use `projects/robot-admin` and the project's Bun commands. Preserve existing styles, runtime and tables. |
 | `native-element` | Native Element Plus projects without legacy vendor adapters |
 | `legacy-jh-element` | jh/Base legacy projects that do not use AG Grid |
 | `legacy-jh-ag` | jh/Base legacy projects that intentionally use AG Grid |
@@ -52,7 +56,7 @@ Profiles compose capabilities and vendor adapters. Prefer an explicit project
 AG Grid is an optional adapter. Rules such as R021 and AG-specific runtime guards
 must not run outside the AG profiles (`legacy-jh-ag`, `native-jh-ag`).
 
-Strict profile checks only apply to explicitly declared profiles (`--profile`,
+Strict profile checks only apply to explicitly declared profiles (`--profile`, `wlSkills.ui.profile`,
 `.wl-ui-profile.json`, or the install manifest); dependency detection is a
 suggestion and never turns a previously green project red.
 

@@ -2,7 +2,9 @@
 
 wl-skills-ui 的 Skills 可通过 `wl-ui init/update` 安装到不同 AI 编辑器。兼容层只负责“把同一套 Skill 知识转换成编辑器可识别的规则文件”，不绑定任何具体业务项目。
 
-## 支持的编辑器
+默认 compact 为所选客户端接入共享技能或原生短入口，并自动配置 MCP。只有显式指定 `--integration expanded` 才生成下列兼容文件。
+
+## 扩展模式下的编辑器
 
 | 编辑器 | 安装路径 | 形式 | 说明 |
 |---|---|---|---|
@@ -43,7 +45,7 @@ npx wl-ui clean --project . --dry-run
 ## 按接入方式写入
 
 - `.github/wl-skills-ui/TRIGGER_PROMPTS.md` 和 `.github/wl-skills-ui/README.md` 在 expanded 模式生成。
-- 选用 `--mcp` 时，按所选宿主的格式和位置配置 Server。
+- MCP 自动跟随所选客户端，保留已有 `wlSkills.mcpHosts` 范围。旧项目保存过关闭设置可用 `wl-ui update --mcp` 恢复。
 - `.wl-skills/state/ui/manifest.json` 记录本包安装贡献，供 `update/diff/clean/doctor` 使用。
 
 ## 格式模板

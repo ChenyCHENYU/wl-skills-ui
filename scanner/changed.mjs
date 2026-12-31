@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { isLocalStyle } from "./style-dependencies.mjs";
+import { createProjectBoundary } from "./project-boundary.mjs";
 
 function gitPaths(projectRoot, args) {
   const result = spawnSync("git", args, {
@@ -24,9 +25,14 @@ function gitPaths(projectRoot, args) {
  * 收集相对指定 base、新工作区和未跟踪文件中的 Vue 变更。
  * Git 不可用或 base 无效时返回 fallback=true，调用方必须退回全量扫描，避免漏检。
  */
-export function collectChangedVueFiles({ projectRoot, targetDir, base = "HEAD", extensions = [".vue"], layoutStyles = false }) {
+export function collectChangedVueFiles({
+  projectRoot, targetDir, base = "HEAD", extensions = [".vue"], layoutStyles = false,
+  projectBoundary = createProjectBoundary(projectRoot),
+}) {
+  const targetRoot = resolve(targetDir);
+  if (existsSync(targetRoot)) projectBoundary.includes(targetRoot, { directory: statSync(targetRoot).isDirectory(), explicit: true });
   const commands = [];
-  const changes = ["diff", "--name-only", layoutStyles ? "--diff-filter=ACDMR" : "--diff-filter=ACMR", "-z"];
+  const changes = ["diff", "--relative", "--name-only", layoutStyles ? "--diff-filter=ACDMR" : "--diff-filter=ACMR", "-z"];
   if (layoutStyles) changes.push("--no-renames");
   if (base && base !== "HEAD") {
     commands.push([...changes, `${base}...HEAD`]);
@@ -41,16 +47,27 @@ export function collectChangedVueFiles({ projectRoot, targetDir, base = "HEAD", 
     for (const file of result.paths) relativePaths.add(file);
   }
 
-  const targetRoot = resolve(targetDir);
   const files = new Set();
   const styles = [];
   for (const file of relativePaths) {
     const absolute = resolve(projectRoot, file);
-    if (layoutStyles && isLocalStyle(file)) styles.push(absolute);
-    if (!extensions.some(extension => file.toLowerCase().endsWith(extension)) || /\.d\.[cm]?ts$/i.test(file)) continue;
-    if (layoutStyles && !existsSync(absolute)) continue;
     const rel = relative(targetRoot, absolute);
-    if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) files.add(absolute);
+    const source = (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) &&
+      extensions.some(extension => file.toLowerCase().endsWith(extension)) && !/\.d\.[cm]?ts$/i.test(file);
+    const style = layoutStyles && isLocalStyle(file);
+    if (!source && !style) continue;
+    if (!existsSync(absolute)) {
+      // 已删除的样式仍要追踪使用方，归属按最近仍存在的目录判定。
+      if (style) {
+        let dir = dirname(absolute);
+        while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
+        if (projectBoundary.includes(dir, { directory: true })) styles.push(absolute);
+      }
+      continue;
+    }
+    if (!projectBoundary.includes(absolute)) continue;
+    if (style) styles.push(absolute);
+    if (source) files.add(absolute);
   }
-  return { files, styles, fallback: false, reason: "" };
+  return { files, styles, fallback: false, reason: "", separatedProjects: projectBoundary.summary() };
 }

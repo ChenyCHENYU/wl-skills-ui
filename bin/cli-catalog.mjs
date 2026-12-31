@@ -4,6 +4,8 @@ export const TASK_OPTIONS = {
   "run-id": { type: "string" }, host: { type: "string" }, skill: { type: "string" }, profile: { type: "string" }, json: { type: "boolean" },
 };
 
+export const STATUS_OPTIONS = { ...TASK_OPTIONS, "event-id": { type: "string" } };
+
 export const SCANNER_OPTIONS = {
   target: { type: "string", default: "./src" }, project: { type: "string", default: "." },
   output: { type: "string", default: "markdown" }, exclude: { type: "string", default: "node_modules,dist,.git" },
@@ -43,12 +45,12 @@ export const SCANNER_ACTIONS = {
 
 /** Metadata states possible writes, including conditional writes; readOnly means no disk writes. */
 export const CLI_COMMANDS = [
-  { name: "init", family: "local", options: INSTALL, strict: false, summary: "安装本包规则、技能及接入贡献", sideEffects: "非 --dry-run 写目标项目入口、manifest、MCP 与选定样式接入贡献", readOnly: false },
-  { name: "update", family: "local", options: INSTALL, strict: false, summary: "按本包所有权基线更新安装贡献", sideEffects: "非 --dry-run 更新本包拥有的入口、manifest、MCP 和接入贡献；保留外来及用户修改", readOnly: false },
+  { name: "init", family: "local", options: INSTALL, summary: "安装本包规则、技能及接入贡献", sideEffects: "非 --dry-run 写项目入口、manifest 和选定样式，默认配置所选客户端的 MCP", readOnly: false },
+  { name: "update", family: "local", options: INSTALL, summary: "按本包所有权基线更新安装贡献", sideEffects: "非 --dry-run 更新入口、manifest 和接入贡献，默认同步所选客户端的 MCP，保留项目偏好和用户修改", readOnly: false },
   { name: "diff", family: "local", options: PROJECT, strict: false, summary: "比较本包安装贡献", sideEffects: NONE, readOnly: true },
   { name: "clean", family: "local", options: { ...PROJECT, "dry-run": { type: "boolean", default: false } }, strict: false, summary: "清理本包未修改的安装贡献", sideEffects: "非 --dry-run 删除本包拥有且未修改的贡献和 manifest", readOnly: false },
   { name: "doctor", family: "local", options: { ...PROJECT, "print-overrides": { type: "boolean", default: false } }, strict: false, summary: "项目接入静态诊断/覆盖建议", sideEffects: NONE, readOnly: true },
-  { name: "prompts", family: "local", options: {}, strict: false, summary: "输出本包使用提示", sideEffects: NONE, readOnly: true },
+  { name: "prompts", family: "local", options: PROJECT, strict: false, summary: "输出本包使用提示", sideEffects: NONE, readOnly: true },
   { name: "scan", family: "scanner", options: SCANNER_OPTIONS, summary: "执行 R 规则扫描", sideEffects: `${RECORDS}；--outFile 写报告`, readOnly: false },
   { name: "audit", family: "scanner", options: SCANNER_OPTIONS, summary: "扫描审计（scan 别名）", sideEffects: `${RECORDS}；--outFile 写报告；--refresh-baseline 写 .wl-baseline.json`, readOnly: false },
   { name: "check", family: "scanner", options: SCANNER_OPTIONS, summary: "检查接入完整性（样式使用 scan）", sideEffects: RECORDS, readOnly: false },
@@ -62,14 +64,14 @@ export const CLI_COMMANDS = [
   { name: "exempt", family: "scanner", options: SCANNER_OPTIONS, actions: SCANNER_ACTIONS.exempt, summary: "生成豁免模板", sideEffects: "init 在缺失时创建 .wl-exempt.json（不支持 --dry-run）", readOnly: false },
   { name: "contract", family: "contract", options: CONTRACT_OPTIONS, actions: ["extract", "validate", "match"], summary: "提取/校验/匹配脱敏 UI 契约",
     actionEffects: { extract: "仅 --output-file 与 --confirm 同时设置时写契约文件", validate: NONE, match: NONE }, sideEffects: "extract 仅显式 --output-file + --confirm 写契约；validate/match 只读", readOnly: false },
-  { name: "rules", family: "local", options: {}, strict: false, actions: ["list", "describe"], positionals: "[list|describe <ruleId>]", summary: "读取注册规则", sideEffects: NONE, readOnly: true },
-  { name: "profiles", family: "local", options: {}, strict: false, summary: "读取注册 Profile", sideEffects: NONE, readOnly: true },
+  { name: "rules", family: "local", options: { project: { type: "string" }, profile: { type: "string" } }, strict: false, actions: ["list", "describe"], positionals: "[list|describe <ruleId>]", summary: "读取注册规则", sideEffects: NONE, readOnly: true },
+  { name: "profiles", family: "local", options: { project: { type: "string" } }, strict: false, summary: "读取注册 Profile", sideEffects: NONE, readOnly: true },
   { name: "task", family: "task", options: TASK_OPTIONS, positionals: '"任务"', summary: "判定并持久化任务计划", sideEffects: "适用任务写入 .wl-skills/state/ui/runs/ 计划；不执行检查", readOnly: false },
   { name: "route", family: "task", options: TASK_OPTIONS, positionals: '"任务"', summary: "只读任务判定", sideEffects: NONE, readOnly: true },
   { name: "explain", family: "task", options: TASK_OPTIONS, positionals: '"任务"', summary: "只读判定解释", sideEffects: NONE, readOnly: true },
-  { name: "status", family: "task", options: TASK_OPTIONS, summary: "读取本包执行回执与新鲜度", sideEffects: NONE, readOnly: true },
+  { name: "status", family: "task", options: STATUS_OPTIONS, summary: "读取当前回执与新鲜度，或按事件读取历史证据", sideEffects: NONE, readOnly: true },
   { name: "doctor-host", family: "task", options: TASK_OPTIONS, summary: "宿主入口静态诊断", sideEffects: NONE, readOnly: true },
-  { name: "protocol", family: "protocol", options: { "input-file": { type: "string" }, json: { type: "boolean" } }, strict: false, actions: ["describe", "request"], summary: "公开集成协议",
+  { name: "protocol", family: "protocol", options: { project: { type: "string" }, "input-file": { type: "string" }, json: { type: "boolean" } }, strict: false, actions: ["describe", "request"], summary: "公开集成协议",
     actionEffects: { describe: NONE, request: "按 operation 执行：task/execute 写回执，其余判定/查询只读" }, sideEffects: "describe 只读；request 按 operation 声明持久化计划或执行回执", readOnly: false },
 ];
 

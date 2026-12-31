@@ -1,3 +1,5 @@
+import { createProjectTheme, type ProjectThemeOptions } from "./project-theme.ts";
+export type { ProjectThemeOptions } from "./project-theme.ts";
 import { createPlatformTheme, type PlatformThemeOptions } from "./platform-theme.ts";
 export { getPlatformTheme, type PlatformTheme, type PlatformThemeOptions } from "./platform-theme.ts";
 export { resolveEnterpriseBrand } from "./enterprise-brand.ts";
@@ -24,11 +26,16 @@ const registry = Symbol.for("@agile-team/wl-skills-ui/theme-sheet");
 type Sheet = { style: HTMLStyleElement; source: string; count: number; release: () => void };
 type Host = Document & { [registry]?: Sheet };
 
-function acquire(doc: Host, nonce?: string) {
-  let sheet = doc[registry];
+function checkSource(doc: Host) {
+  const sheet = doc[registry];
   if (sheet && sheet.source !== css) {
     throw new Error("当前页面已经使用另一版设计体系，请统一基座版本或使用独立文档。");
   }
+}
+
+function acquire(doc: Host, nonce?: string) {
+  checkSource(doc);
+  let sheet = doc[registry];
   if (!sheet) {
     const style = doc.createElement("style");
     style.setAttribute("data-wl-design-system", "");
@@ -120,4 +127,9 @@ export function installDesignSystem(options: DesignSystemOptions = {}) {
 
 export function installPlatformTheme(options: PlatformThemeOptions = {}) {
   return createPlatformTheme(options, installDesignSystem);
+}
+
+/** 在应用入口调用一次，独立项目持有资源，共享文档中的子应用优先继承。 */
+export function mountProjectTheme(options: ProjectThemeOptions = {}) {
+  return createProjectTheme(options, installPlatformTheme, checkSource);
 }

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolveThemeRole } from "../standards/profiles-loader.mjs";
+import { resolveThemeRole, resolveThemeId } from "../standards/profiles-loader.mjs";
 import { inspectThemeEntries, themeDiagnosis } from "./theme-entry.mjs";
 
 // 旧组件库和历史客户的迁移别名。当前主题定义从包内构建产物读取。
@@ -47,10 +47,11 @@ export function resolveThemeColors(projectRoot) {
   const report = inspectThemeEntries(projectRoot);
   const native = themeDiagnosis(report);
   const role = resolveThemeRole(projectRoot);
-  if (!native && (!role || role === "legacy")) return legacyColors;
+  const bound = resolveThemeId(projectRoot);
+  if (!native && (!role || role === "legacy") && (!bound || bound === "walsin")) return legacyColors;
   const theme = report.native[0]?.theme;
-  const ready = native?.ok && !native.status && !["child", "library", "scoped", "legacy"].includes(role) &&
-    report.native[0]?.installer !== "installPlatformTheme";
+  const ready = native?.ok && (!bound || theme === bound) && !native.status && !["child", "library", "scoped", "legacy"].includes(role) &&
+    !["installPlatformTheme", "mountProjectTheme"].includes(report.native[0]?.installer);
   const colors = ready ? palette(theme) : null;
   return {
     theme: ready ? theme : "unverified",

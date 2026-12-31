@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, relative, resolve, sep } from "node:path";
+import { brandSpecifier, getBrand } from "../bin/theme-catalog.mjs";
 import { THEME_ROLES } from "../standards/profiles-loader.mjs";
 import { createProjectBoundary } from "./project-boundary.mjs";
 import { lineOf } from "./rules/_shared.mjs";
@@ -9,7 +10,7 @@ import { inspectScript, linkImports, recordStyle, themeDiagnosis } from "./theme
 
 const supported = new Set([".html", ".less", ...styleDependencyExtensions]);
 const forbidden = new Set(["node_modules", "dist", "dist-ssr", "build", "coverage", "target"]);
-const legacyStyle = /^@agile-team\/wl-skills-ui\/(?:dist|styles(?:\/presets\/(?!tokens-only$)[\w-]+)?)$/;
+const legacyStyle = /^@agile-team\/wl-skills-ui\/(?:dist|styles(?:\/presets\/(?!(?:tokens-only|managed-jh)$)[\w-]+)?)$/;
 const name = (root, path) => relative(root, path).split(sep).join("/");
 
 // 只读工作区内的源代码。入口依赖图不执行 vite 配置、项目脚本或项目自带编译器。
@@ -150,7 +151,7 @@ function trace(files, role, start, fallback, output) {
       if (dependency) queue.push({ path: dependency, calledDefault: call });
     };
     scanSource(text, file, calledDefault, report, add);
-    if (start === path && fallback && !queue.some(item => /\.[cm]?[jt]sx?$/.test(item.path))) {
+    if (start === path && fallback && !queue.some(item => /\.[cm]?[jt]sx?$/.test(item.path) && item.path !== resolve(files.root, "src/wl-ui-theme.js"))) {
       queue.push({ path: fallback });
     }
     if (queue.length > 4096) { report.uncertain = file; break; }
@@ -172,7 +173,10 @@ function checkRole(role, report, legacy, output) {
     if (old || native.length) output("INHERIT", "继承方正在装载额外主题或启用旧主题锁。",
       "移除本地主题入口，组件读取设计变量，切换操作复用基座实例。", old || native[0].entry,
       report.legacyLine || report.lockLine || native[0]?.line);
-  } else if (role === "legacy") {
+  } else if (role === "host" && global.length === 1 && !["mountProjectTheme", "installPlatformTheme"].includes(global[0].installer)) {
+    output("HOST", "当前静态入口未提供可由子应用复用的基座实例。",
+      "请用 mountProjectTheme 或 installPlatformTheme 建立唯一的平台入口。", global[0].entry, global[0].line);
+  } else if (role === "legacy" && !native.some(item => item.installer === "mountProjectTheme")) {
     const missing = [!legacy.tokens && "华新令牌", !legacy.styles && "兼容样式", !legacy.lock && "运行时预设"].filter(Boolean);
     if (native.length || missing.length) output("LEGACY", native.length ? "兼容路径不能叠加原生装载器。" : "缺少" + missing.join("、") + "。",
       "在本入口加载完整兼容预设和对应的运行时。若基座已接管主题，请改用继承路径。");
@@ -182,6 +186,27 @@ function checkRole(role, report, legacy, output) {
   } else if (old || global.length !== 1) {
     output("OWNER", "未确认唯一的全局原生主题入口。",
       "在基座或独立应用入口选择一种装载方式，移除旧令牌和旧主题锁。");
+  }
+}
+
+function checkProjectLoaders(root, role, native, output) {
+  for (const loader of native) {
+    if (loader.installer !== "mountProjectTheme") continue;
+    if (loader.role !== role && !["child", "library"].includes(role)) {
+      output("ROLE", "入口装载职责与项目绑定不一致。", "请核对 mountProjectTheme 的 role。", loader.entry, loader.line);
+    }
+    if (!loader.brandImport) continue;
+    try {
+      const expected = brandSpecifier(root, loader.theme);
+      const matches = expected?.startsWith(".") && loader.brandImport.startsWith(".")
+        ? resolve(root, "src", expected) === resolve(root, dirname(loader.entry), loader.brandImport)
+        : loader.brandImport === expected;
+      if (!getBrand(root, loader.theme) || !matches) {
+        throw Error("主题标识与品牌来源不一致。");
+      }
+    } catch (error) {
+      output("BRAND", error.message, "请恢复项目选定的主题资源及其导入路径。", loader.entry, loader.line);
+    }
   }
 }
 
@@ -196,7 +221,8 @@ function inspectEntry(files, role, kind, start, fallback, findings) {
   const { native, filesChecked, uncertain } = report;
   const legacy = { tokens: Boolean(report.legacy), styles: report.styles.some(style => legacyStyle.test(style.path)), lock: Boolean(report.lock) };
   if (filesChecked) checkRole(role, report, legacy, output);
-  const dynamic = native.find(item => item.theme === null);
+  checkProjectLoaders(files.root, role, native, output);
+  const dynamic = native.find(item => item.theme === null || item.allowedThemes === null);
   if (findings.length === initial) {
     if (report.deferredScope) output("UNVERIFIED", "容器主题声明位于组件生命周期，尚未验证实际挂载。",
       "进入该页面，检查容器归属、弹层与切换结果，离开页面后确认卸载。", report.deferredScope.entry, report.deferredScope.line, "warning");

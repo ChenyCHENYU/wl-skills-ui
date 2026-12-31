@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>{{id}} 企业主题样张</title>
+<style>
+{{css}}
+* { box-sizing: border-box; }
+body {margin:0;color:var(--wl-text-primary);background:var(--wl-surface-page);font:var(--wl-font-size-body)/1.6 var(--wl-font-family-sans)}
+main {max-width:1040px;padding:clamp(12px,4vw,48px);margin:auto}
+header, section, details {margin:0 0 24px}
+header small {color:var(--wl-color-primary);font-weight:600}
+h1 {font-size:var(--wl-font-size-large);margin:6px 0}
+h2 {font-size:var(--wl-font-size-medium);margin:0 0 var(--wl-padding)}
+p {color:var(--wl-text-regular);margin:0}
+section, details {background:var(--wl-surface-panel);border-radius:var(--wl-panel-radius);padding:var(--wl-padding-large);box-shadow:var(--wl-shadow-light)}
+.palette {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.swatch {font-size:var(--wl-font-size-body)}
+.swatch::before {content:"";display:block;height:var(--wl-form-height);background:var(--sample);border-radius:var(--wl-radius-control);margin-bottom:6px}
+
+table {width:100%;border-collapse:collapse;table-layout:fixed}
+th,td {text-align:center;vertical-align:middle;padding:0 4px;overflow-wrap:anywhere;border:1px solid var(--wl-border-color-light)}
+th {height:var(--wl-table-header-height);background:var(--wl-fill-color-lighter)}
+td {height:var(--wl-table-row-height)}
+tbody tr:hover {background:var(--wl-color-primary-light-9)}
+summary {cursor:pointer;font-weight:600}
+details table {margin-top:20px}
+</style></head>
+<body><main>
+<header><small>WL UI　/　{{id}}</small><h1>企业主题核对单</h1><p>仅核对颜色、尺寸和配置差异。请在目标项目验收实际布局与交互。</p></header>
+{{summary}}
+<section><h2>品牌和状态色</h2>
+<div class="palette">
+<div class="swatch" style="--sample:var(--wl-color-primary)">主色</div>
+<div class="swatch" style="--sample:var(--wl-color-success)">成功</div>
+<div class="swatch" style="--sample:var(--wl-color-warning)">提醒</div>
+<div class="swatch" style="--sample:var(--wl-color-danger)">危险</div>
+</div></section>
+
+<details><summary>查看全部设计参数</summary><table><thead><tr><th>参数标识</th><th>实际值</th></tr></thead><tbody>{{tokens}}</tbody></table></details>
+</main></body></html>

@@ -3,8 +3,10 @@
  * wl-ui — wl-skills-ui 统一 CLI
  *
  * 子命令：
- *   wl-ui init   [--theme walsin|base] [--project <path>] [--editor <editor|all>] [--dry-run]
- *                默认 compact，为选定宿主写入短入口和 MCP 配置，技能正文保留在 npm 包
+ *   wl-ui init   [--role <职责>] [--theme <标识>] [--project <path>] [--editor <editor|all>] [--dry-run]
+ *                首次接入可选业务应用（自动识别 JH）、平台基座、组件库或更多方式，默认华新。
+                --role auto|host|library|child|standalone|legacy|scoped。继承方 child、library 不指定 --theme。
+                默认 compact，为选定宿主写入短入口和 MCP 配置，技能正文保留在 npm 包
  *   wl-ui scan   → 委托给 scanner/index.mjs
  *   wl-ui check  → 委托给 scanner/index.mjs
  *   wl-ui fix    → 委托给 scanner/index.mjs
@@ -32,7 +34,7 @@ import { createHash } from "node:crypto";
 import atomic from "./atomic-write.cjs";
 import { taskGateway } from "./task-gateway.mjs";
 import { inspectThemeOwnership } from "../scanner/theme-ownership.mjs";
-import { defaultTheme, THEMES, inspectThemeEntries, themeDiagnosis } from "../scanner/theme-entry.mjs";
+import { defaultTheme, inspectThemeEntries, themeDiagnosis } from "../scanner/theme-entry.mjs";
 import hostProfiles from "./host-profiles.cjs";
 import integrationPolicy from "./project-integration.cjs";
 import projectScope from "./project-scope.cjs";
@@ -47,7 +49,6 @@ import {
   ruleEnabledForProfile,
   ruleForProfile,
   resolveProjectProfile,
-  resolveThemeRole,
 } from "../standards/profiles-loader.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -166,6 +167,24 @@ if (subcommand === "profiles") {
   process.exit(0);
 }
 
+function themeHelp() {
+  return `  wl-ui theme status [--json]                      查看项目选择、入口声明和待核验项
+  wl-ui theme use <id> [--dry-run]                 主动切换托管主题，保留手写入口
+  wl-ui theme list                                 查看可用主题
+  wl-ui theme export [--out <目录>]                导出标准版 Word 和 Excel
+  wl-ui theme import <文件> --id <标识> [--dry-run] 校验并创建企业主题
+  wl-ui theme create <id> [--from <id>]            创建品牌
+  wl-ui theme diff <id> [--from <id>]              核对变化
+  wl-ui theme preview <id> [--out <目录>]          预览效果
+  wl-ui theme verify [--all]                       验证主题资产`;
+}
+
+if (subcommand === "theme" && (!rawArgs.length || rawArgs.includes("--help") || rawArgs.includes("-h"))) {
+  console.log("首次接入用 wl-ui init。平台选一次品牌，组件库与固定继承子应用不选色。\n");
+  console.log(themeHelp());
+  process.exit(0);
+}
+
 // ── help ──────────────────────────────────────────────────────────────────────
 if (
   subcommand === "help" ||
@@ -178,6 +197,22 @@ if (
   }
   printHelp();
   process.exit(0);
+}
+
+if (subcommand === "theme") {
+  try {
+    const { values, positionals } = parseArgs({ args: rawArgs, ...cliParser("theme"), allowPositionals: true });
+    if (["status", "use"].includes(positionals[0])) {
+      const { manageTheme } = await import("./theme-setup.mjs");
+      manageTheme(rawArgs, { readManifest, writeManifest });
+    } else {
+      const code = await (await import("./theme-tools.mjs")).runThemeTools(rawArgs, resolve(values.project));
+      if (typeof code === "number") process.exitCode = code;
+    }
+  } catch (error) {
+    console.error("[wl-ui theme] " + error.message);
+    process.exitCode = 1;
+  }
 }
 
 // ── init ──────────────────────────────────────────────────────────────────────
@@ -201,17 +236,17 @@ if (subcommand === "init" || subcommand === "update") {
   const profile = profileResolution.profile;
   const mode = profile.mode;
   const manifest = prepareMcpManifest(projectRoot, readManifest(projectRoot));
-  // 基座统一加载的子应用在后续同步宿主时也应保持只接入技能。
-  const role = resolveThemeRole(projectRoot);
-  // 模板的装载方由入口代码决定。不能因依赖 JH 而对其自动叠加全局皮肤。
-  const skillsOnly = mode === "audit" || values["skills-only"] || (role && role !== "legacy") ||
-    (subcommand === "update" && manifest?.skillsOnly === true);
-  const nativeProfile = role !== "legacy" && (profile.id === "native-element" || profileResolution.agOnly);
-  if (values.theme !== undefined) {
-    if (!THEMES.includes(values.theme)) throw new Error("未知主题，可选 walsin 或 base。未写入文件。");
-    if (skillsOnly) throw new Error("当前工程不自动装载主题。请在基座或独立入口选择主题。");
-    if (!nativeProfile && values.theme !== "walsin") throw new Error("兼容皮肤仅支持华新，请先迁移到原生主题入口。");
+  const { planTheme, themeScript, persistTheme, applyModule, themeInstructions } = await import("./theme-setup.mjs");
+  let setup;
+  try {
+    setup = await planTheme({ projectRoot, values, profileResolution, updating: subcommand === "update", manifest });
+  } catch (error) {
+    console.error(`[wl-ui ${subcommand}] ${error.message}`);
+    process.exit(1);
   }
+  const { role, skillsOnly } = setup;
+  const nativeProfile = profile.id === "native-element" || profileResolution.agOnly;
+  if (setup.theme) console.log(`  主题 ${setup.theme} · ${subcommand === "update" ? "保留项目选择" : "首次接入或沿用已有入口"}`);
   if (!manifest && [MANIFEST_NAME, LEGACY_MANIFEST_NAME].some((rel) => existsSync(join(projectRoot, rel)))) {
     throw new Error("本包安装清单无效或路径不安全，已保留原文件且未写入；请先修复清单再更新。");
   }
@@ -225,6 +260,7 @@ if (subcommand === "init" || subcommand === "update") {
   const gatewayPaths = hostProfiles.gatewayInstallPaths(PKG.name, policy);
   const entryFiles = policy.entryFiles.map((rel) => resolveEntryFile(projectRoot, rel.replace("<skill>", PKG.name.replace("@agile-team/", ""))));
   const paths = installPaths({ projectRoot, editors, entryFiles, gatewayPaths, mode, profile, skillsOnly, policy, mcpPlan });
+  if (setup.generate || manifest?.files?.[themeScript]) paths.push(themeScript, "index.html");
   // Resolve config and every write boundary before the first mutation. Directory
   // presence does not select a host or grant ownership of its files.
   integrationPolicy.readProjectConfig(projectRoot);
@@ -263,7 +299,7 @@ if (subcommand === "init" || subcommand === "update") {
     retireContributions({ projectRoot, desired: new Set(paths), state, dryRun });
     applyMcpInstall(projectRoot, mcpPlan, state, dryRun);
     if (!profileResolution.agOnly) installProfileConfig({
-      projectRoot,
+      projectRoot, role,
       profile,
       source: profileResolution.source,
       owned: Boolean(manifest?.files?.[".wl-ui-profile.json"]),
@@ -272,15 +308,17 @@ if (subcommand === "init" || subcommand === "update") {
     });
 
     // 3. 安装接入配置（非 --skills-only 时）
+    if (setup.generate) applyModule(projectRoot, state, setup, dryRun);
     if (!skillsOnly) {
       installStyleSetup({ projectRoot, mode, profile, dryRun, state,
-        nativeProfile, theme: values.theme ?? defaultTheme,
+        nativeProfile, theme: setup.theme ?? defaultTheme,
         updating: subcommand === "update",
       });
     }
 
     if (!dryRun) {
       integrationPolicy.saveProjectConfig(projectRoot, policy);
+      persistTheme(projectRoot, setup.binding);
       integrationPolicy.ensureStateIgnore(projectRoot);
       writeManifest(projectRoot, {
         version: PKG.version,
@@ -320,12 +358,12 @@ if (subcommand === "init" || subcommand === "update") {
     projectRoot,
     mode,
     profile: profile.id,
-    policy,
+    policy, role,
   });
   console.log("下一步：");
   if (role && mode !== "audit") {
     console.log(`  主题职责 ${role}，运行 npx wl-ui check --fail-on-error 验证真实入口和源码。`);
-    console.log("  参考包内 docs/enterprise-themes.md。已有主题不会自动迁移。");
+    console.log("  " + themeInstructions(role, projectRoot));
   } else if (mode === "audit") {
     console.log("  bun run wl-ui scan --target src --output summary");
   } else if (mode === "skin" && !profileResolution.agOnly) {
@@ -648,7 +686,7 @@ function extractManagedBlock(content) {
   return content.slice(start, end + MANAGED_BLOCK_END.length);
 }
 
-function installProfileConfig({ projectRoot, profile, source, owned, dryRun, state }) {
+function installProfileConfig({ projectRoot, role, profile, source, owned, dryRun, state }) {
   const rel = ".wl-ui-profile.json";
   let outPath;
   try { outPath = safeFile(projectRoot, rel); } catch (error) {
@@ -690,6 +728,7 @@ function installProfileConfig({ projectRoot, profile, source, owned, dryRun, sta
     return [];
   }
   if (source !== "argument") {
+    if (role) return [];
     console.log(
       `  ℹ️ 检测到疑似 ${profile.id} 形态（${source}），未写入 ${rel}。` +
         `如需显式绑定：${profile.mode === "audit" ? "bun run" : "npx"} wl-ui init --profile ${profile.id}`,
@@ -1373,7 +1412,7 @@ function printMcpStatus(projectRoot, policy, previous) {
   }
 }
 
-function printInstallSummary({ projectRoot, mode, profile, policy }) {
+function printInstallSummary({ projectRoot, mode, profile, policy, role }) {
   if (!existsSync(join(projectRoot, "node_modules", PKG.name, "package.json"))) {
     console.log(`⚠ 入口已生成，但本项目尚未安装本包依赖；请先执行 ${mode === "audit" ? "bun" : "pnpm"} add ${PKG.name}@${PKG.version}。任务与样式接入仍待验证，不自动下载 latest。`);
   }
@@ -1388,6 +1427,7 @@ function printInstallSummary({ projectRoot, mode, profile, policy }) {
     console.log("  - 静态检查项目组件与主题。保留原有样式与运行时，实际显示需在页面验证。");
     return;
   }
+  if (role) return;
   console.log("  - 使用提示：wl-ui prompts；技能正文按需读取 npm 包");
   if (existsSync(join(projectRoot, ".wl-skills-manifest.json"))) {
     console.log("  - 桥接提醒：检测到 wl-skills-kit，两包独立分工，可组合使用");
@@ -1422,8 +1462,10 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
                 静态入口诊断；宿主发现与读取仍须宿主证据
   wl-ui protocol describe --json | wl-ui protocol request --input-file <request.json> --json
                 公开集成协议：能力目录与统一判定/状态 JSON 信封
-  wl-ui init   [--theme walsin|base] [--project <path>] [--editor <editor>] [--profile <id>]
+  wl-ui init   [--role <职责>] [--theme <标识>] [--project <path>] [--editor <editor>] [--profile <id>]
                 [--dry-run] [--skills-only]
+                首次接入可选业务应用（自动识别 JH）、平台基座、组件库或更多方式，默认华新。
+                --role auto|host|library|child|standalone|legacy|scoped。继承方 child、library 不指定 --theme。
                 默认 compact，为选定宿主写入短入口和 MCP 配置，技能正文保留在 npm 包
   wl-ui update [--project <path>] [--editor <editor|all>] [--force] [--dry-run]
                 更新已安装编辑器 rules / MCP / 触发提示
@@ -1463,6 +1505,8 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
   wl-ui rules list | wl-ui rules describe <R-id>  查询规则事实源
   wl-ui profiles                                   列出能力组合
 
+${themeHelp()}
+
   wl-ui add-preset <name> [--project .] [--output src/wl-ui/presets] [--dry-run]
                            在消费项目内脚手架业务预设文件
   wl-ui add-vendor <tag> [--family <id>] [--dry-run]
@@ -1475,7 +1519,9 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
   --editor        --hosts 的兼容别名；all 必须显式指定
   --integration   compact（默认）| expanded（显式旧式叶技能副本）
   --mcp           恢复项目 MCP 自动配置（默认开启），--no-mcp 关闭自动配置
-  --theme         init 首次接入默认华新 walsin，可选标准 base。check 只核对声明，不改主题。
+  --role          init 直接按提示选择。自动 auto、平台 host、组件库 library、子应用 child、
+                  独立 standalone、兼容 legacy、局部 scoped
+  --theme         首次接入默认华新 walsin，可选标准 base 或已登记企业主题。check 只核对声明。
   --profile       native-element | legacy-jh-element | legacy-jh-ag | native-jh-ag | robot-admin
   --mode          兼容别名；新接入请使用 --profile
   --layer         scan 过滤：L0/L1/L2/L3/L4（逗号分隔）

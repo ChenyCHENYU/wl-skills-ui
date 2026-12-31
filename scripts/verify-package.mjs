@@ -71,8 +71,17 @@ function verifyRules() {
 
 function verifyPublishAllowlist() {
   if (pkg.files?.includes("scanner")) errors.push("发布白名单不得打包 scanner/__tests__；应只包含 scanner/*.mjs 与 scanner/rules");
-  if (pkg.files?.some(entry => /^(?:scripts|docs\/images)(?:\/|$)|^docs\/?$|\.xlsx$/i.test(entry))) {
-    errors.push("维护脚本、样例截图与验收表不应进入运行时 npm 包");
+  const forms = ["assets/theme-forms/base.docx", "assets/theme-forms/base.xlsx", "assets/theme-forms/preview.html"];
+  for (const file of forms) {
+    requireFile(file);
+    if (!pkg.files.includes(file)) errors.push("未纳入交付的标准模板 " + file);
+  }
+  for (const entry of pkg.files) {
+    if (forms.includes(entry)) continue;
+    if (/^(?:scripts|docs\/images|assets\/theme-forms)(?:\/|$)|^(?:assets|docs|wl-ui-themes)\/?$|\.(?:xlsx|docx)$/i.test(entry) ||
+        (entry.startsWith("wl-ui-themes/") && !/^wl-ui-themes\/[a-z][a-z0-9-]*\.json$/.test(entry))) {
+      errors.push("请勿发布未审核的客户资料或维护脚本 " + entry);
+    }
   }
   for (const name of ["base", "walsin", "legacy", "parallel"]) requireFile(`docs/images/theme-${name}.png`);
   const themes = JSON.parse(readFileSync(join(root, "dist/theme-ids.json"), "utf8"));

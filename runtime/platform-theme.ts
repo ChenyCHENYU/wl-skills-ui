@@ -1,5 +1,6 @@
 import { resolveEnterpriseBrand } from "./enterprise-brand.ts";
-import { defaultTheme, primary, themes } from "./generated/theme-css.ts";
+import { verifyTheme } from "./theme-verification.ts";
+import { defaultTheme, themes } from "./generated/theme-css.ts";
 import type { DesignSystemOptions, DesignTheme } from "./theme.ts";
 
 export interface PlatformThemeOptions extends Omit<DesignSystemOptions, "theme"> {
@@ -20,6 +21,7 @@ type Target = HTMLElement & { [controller]?: PlatformTheme };
 type Host = Document & { [sequence]?: number };
 
 function brandCatalog(assets: readonly unknown[], allowedThemes?: readonly string[]) {
+  if (!Array.isArray(assets)) throw new Error("brands 需要企业主题列表。");
   if (allowedThemes !== undefined && (!Array.isArray(allowedThemes) || !allowedThemes.length ||
     allowedThemes.some(id => typeof id !== "string" || !/^[a-z][a-z0-9-]{0,47}$/.test(id)))) {
     throw new Error("allowedThemes 需要非空的主题标识列表");
@@ -131,16 +133,17 @@ export function createPlatformTheme(options: PlatformThemeOptions, install: Inst
       api.applyPlatformThemes(rows);
       return true;
     },
-    /** 登录、切换和返回页面后核验真实颜色映射，不强行覆盖平台的行内值。 */
-    verify() {
+    /** 无参核对当前根节点。指定业务容器时另核实实际按钮、单行表单和表头。 */
+    verify(element?: Element) {
       assertAlive();
-      const node = mount.scope ?? doc.body ?? target;
-      const style = doc.defaultView?.getComputedStyle(node);
-      const wl = style?.getPropertyValue("--wl-color-primary").trim().toLowerCase();
-      const el = style?.getPropertyValue("--el-color-primary").trim().toLowerCase();
-      const expected = current.variables["--wl-color-primary"] || primary[current.base];
-      const applied = style?.getPropertyValue("--wl-theme-id").trim();
-      return { theme: current.id, applied, ok: applied === current.id && wl === expected && el === expected, expected, wl, el };
+      return verifyTheme(current, target, element);
+    },
+    matchesBrand(asset: unknown) {
+      assertAlive();
+      const brand = resolveEnterpriseBrand(asset);
+      return brand.id === current.id && brand.base === current.base &&
+        Object.keys(brand.variables).length === Object.keys(current.variables).length &&
+        Object.entries(brand.variables).every(([k, v]) => current.variables[k] === v);
     },
     dispose() {
       if (target[controller] !== api) return;
@@ -156,10 +159,26 @@ export function createPlatformTheme(options: PlatformThemeOptions, install: Inst
 
 export type PlatformTheme = ReturnType<typeof createPlatformTheme>;
 
+// 继承也必须完整校验清单。不能因首个同名资源匹配，就忽略后续重复项或非法值。
+export function checkPlatformBinding(owner: PlatformTheme, options: PlatformThemeOptions) {
+  const { theme, brands = [], allowedThemes } = options;
+  if (options.brands !== undefined || allowedThemes !== undefined) brandCatalog(brands, allowedThemes);
+  if ((theme !== undefined && theme !== owner.theme) || (allowedThemes && !allowedThemes.includes(owner.theme))) {
+    throw new Error(`当前页面使用 ${owner.theme}，与工程指定的主题不一致。请核对项目绑定或使用独立容器。`);
+  }
+  if (brands.length && !themes.some(id => id === owner.theme) && (!owner.matchesBrand || !brands.some(owner.matchesBrand))) {
+    throw new Error(`主题 ${owner.theme} 的企业资源与当前页面不一致。请统一品牌版本。`);
+  }
+}
+
 /** 用于同文档的设置页或远程模块；不创建第二个装载器。 */
-export function getPlatformTheme(target: HTMLElement | Document = document): PlatformTheme {
+export function findPlatformTheme(target: HTMLElement | Document) {
   const host = ("documentElement" in target ? target.documentElement : target) as Target;
-  const current = host[controller];
+  return host[controller];
+}
+
+export function getPlatformTheme(target: HTMLElement | Document = document): PlatformTheme {
+  const current = findPlatformTheme(target);
   if (!current) throw new Error("请先在基座或当前独立容器中调用 installPlatformTheme。");
   return current;
 }

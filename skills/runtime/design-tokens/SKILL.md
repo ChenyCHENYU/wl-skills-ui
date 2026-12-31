@@ -9,7 +9,7 @@ applyTo: "**/*.{vue,scss,css}"
 
 ## 企业集群先查装载方
 
-读取包内 `docs/enterprise-themes.md`。查看 `wlSkills.ui.themeRole` 以及主、联邦入口。没有绑定时依据实际入口选择 `host`、`library`、`child`、`standalone`、`legacy` 或 `scoped`。角色不明先说明缺少什么证据。不得将基座接管理解为业务页面免检。独立主题体系不套用 JH 规则。
+先用 `wl-ui theme status` 读取工程绑定与入口声明。客户选型时先对照标准和华新实拍，按 `docs/theme-forms.md` 只填例外。留空联动，填「保留」固定原值。新表预选标准，业务默认装载华新。核对标识与维护目录，使用 `theme import <文件> --id <新标识> --dry-run` 验证，不代替用户批准公开、切换或覆盖。装载任务读取包内 `docs/enterprise-themes.md`。查看 `wlSkills.ui.themeRole` 以及主、联邦入口。没有绑定时依据实际入口选择 `auto`、`host`、`library`、`child`、`standalone`、`legacy` 或 `scoped`。角色不明先说明缺少什么证据。不得将基座接管理解为业务页面免检。独立主题体系不套用 JH 规则。
 
 1. 同一 runId 调用 `wl_ui_check` 或 `wl-ui check --role <职责> --output json`。读取 I001 的 theme.entries 和 theme.findings，逐项说明入口、文件、行、触发原因及如何修复。非标准入口用 entry、remoteEntry 明确指定。
 2. 先消除重复装载和登录配色回写，再把组件库受控尺寸换为带原值回退的语义变量。新项目先用基座实例，旧皮肤与动态主题不能叠加。遇到企业资源只校验批准的 JSON，不推断企业颜色，不向业务仓复制私有资产。
@@ -19,7 +19,7 @@ applyTo: "**/*.{vue,scss,css}"
 
 1. 主题装载任务用 `wl-ui check` 或 `wl_ui_check` 核对 I001，再用同一 runId 扫描相关 Vue 或样式文件。JS / TS 入口由接入检查核对，不单独作样式扫描目标。基座已装载时，子应用继承；历史工程保留现有兼容路径。不要叠加两种样式或自行在项目创建客户色表。
 2. 原生主题从包内 `dist/theme-ids.json` 核对 ID，按目标语义查 `dist/themes/<id>.json`。优先引用 `--wl-color-primary`、`--wl-text-primary`、`--wl-form-height` 等变量。旧组件继续使用现有 `--el-*` 和 `--wk-*`。不得把下面的华新示例当作所有客户的取值。
-3. 新项目默认华新 `walsin`，标准版显式选 `base`。升级前确认旧代码有无依赖旧版无参默认值。基座用 `allowedThemes` 管可选项，先用 `wl-ui check --role host --theme walsin --fail-on-error` 核对初始声明，再检查 `verify()` 的实际主题和主色。动态切换复用同一实例。同页异品牌使用独立 scope，弹层挂回所属容器。不能证明归属时不要跨项目批量替换颜色。样式切换后仍须遵守表头和数据居中要求。发现未知 ID、重复入口或危险与错误同色时，列出位置和原因，先核对语义，不猜测替换。
+3. 新项目默认华新 `walsin`，标准版显式选 `base`。升级前确认旧代码有无依赖旧版无参默认值。基座用 `allowedThemes` 管可选项，先用 `wl-ui check --role host --theme walsin --fail-on-error` 核对初始声明，再检查 `verify()` 的实际主题和主色。对已挂载的业务容器调用 `verify(element)` 查看 differences 和 controls，未抽到控件不能报控件通过。动态切换复用同一实例。同页异品牌使用独立 scope，弹层挂回所属容器。不能证明归属时不要跨项目批量替换颜色。样式切换后仍须遵守表头和数据居中要求。发现未知 ID、重复入口或危险与错误同色时，列出位置和原因，先核对语义，不猜测替换。
 4. 返回实际入口文件、装载路径、主题 ID、命中的规则和待验证项。修复后同一 runId 复扫。检查登录、路由返回、浮层和切换后的实际样式，静态命中不代表浏览器已经应用主题。
 
 ---

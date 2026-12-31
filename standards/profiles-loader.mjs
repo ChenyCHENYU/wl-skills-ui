@@ -40,8 +40,8 @@ export function supportsSkill(profile, id) {
   return Boolean(profile.adapters?.includes(vendorAdapters.get(id)));
 }
 
-export const THEME_ROLES = Object.freeze(["host", "library", "child", "standalone", "legacy", "scoped"]);
-function assertThemeRole(role) {
+export const THEME_ROLES = Object.freeze(["auto", "host", "library", "child", "standalone", "legacy", "scoped"]);
+export function assertThemeRole(role) {
   if (!THEME_ROLES.includes(role)) throw new Error("主题角色无效，请选择 " + THEME_ROLES.join("、"));
   return role;
 }
@@ -58,6 +58,12 @@ export function resolveThemeRole(root, requested) {
   return bound || (["@jhlc/jh-ui", "@jhlc/common-core"].includes(pkg.name) ? "library" : undefined);
 }
 
+export function resolveThemeId(root) {
+  const pkg = readJson(join(root, "package.json")) || {};
+  const settings = Object.hasOwn(pkg, "wlSkills") ? pkg.wlSkills : readJson(join(root, ".wl-skills/config.json"));
+  return settings?.ui?.theme;
+}
+
 function projectBinding(root, pkg) {
   const fallback = join(root, ".wl-skills/config.json");
   const direct = Object.hasOwn(pkg, "wlSkills");
@@ -68,10 +74,16 @@ function projectBinding(root, pkg) {
   const ui = configured?.ui;
   if (ui === undefined) return { kit: configured?.kit?.profile };
   if (!ui || Array.isArray(ui) || typeof ui !== "object") throw new Error("wlSkills.ui 必须是对象");
-  const invalid = Object.keys(ui).filter(key => key !== "profile" && key !== "themeRole");
+  const invalid = Object.keys(ui).filter(key => !["profile", "themeRole", "theme"].includes(key));
   if (invalid.length) throw new Error("不支持的 wlSkills.ui 配置项 " + invalid.join("、") + "，请用 wl-ui profiles 核对可选预设");
-  if (ui.themeRole !== undefined) {
-    assertThemeRole(ui.themeRole);
+  if (ui.themeRole !== undefined || ui.theme !== undefined) {
+    if (ui.themeRole !== undefined) assertThemeRole(ui.themeRole);
+    if (ui.theme !== undefined && (typeof ui.theme !== "string" || !/^[a-z][a-z0-9-]{0,47}$/.test(ui.theme))) {
+      throw Error("wlSkills.ui.theme 需要有效的主题标识，请用 wl-ui theme list 查看可选主题。");
+    }
+    if (ui.theme !== undefined && ["child", "library"].includes(ui.themeRole)) {
+      throw Error("继承方由平台统一选择主题，请移除 wlSkills.ui.theme。");
+    }
     if (ui.profile === undefined) return { kit: configured?.kit?.profile };
   }
   const selected = getProfile(ui.profile);

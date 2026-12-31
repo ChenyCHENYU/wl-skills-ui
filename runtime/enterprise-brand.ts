@@ -60,6 +60,11 @@ function overrides(base: Base, raw: Record<string, unknown>) {
   return { colors, tokens };
 }
 
+const cache: Partial<Record<Base, Variables>> = {};
+export function baselineTokens(base: Base): Readonly<Variables> {
+  return cache[base] ??= Object.freeze(resolveTheme(standard, base === "walsin" ? walsin : {}));
+}
+
 export function resolveEnterpriseBrand(value: unknown): { id: string; base: Base; variables: Variables } {
   const data = record(value);
   const keys = ["schema", "id", "base", "tokens"];
@@ -72,7 +77,7 @@ export function resolveEnterpriseBrand(value: unknown): { id: string; base: Base
   }
   if (base !== "base" && base !== "walsin") throw new Error("企业主题必须继承 base 或 walsin");
   const delta = overrides(base, record(data.tokens));
-  const initial = resolveTheme(standard, base === "walsin" ? walsin : {});
+  const initial = baselineTokens(base);
   const resolved = resolveTheme(standard, delta);
   const variables: Variables = {};
   for (const [name, token] of Object.entries(resolved)) {

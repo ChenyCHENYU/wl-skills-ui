@@ -9,7 +9,7 @@
   // 页码按钮
   .el-pager > li {
     border-radius: var(--el-border-radius-small) !important;
-    font-size: 12px !important;
+    font-size: var(--wl-pagination-font-size, 12px) !important;
     font-weight: 400 !important;
     min-width: var(--wl-jh-pagination-height, 26px);
     height: var(--wl-jh-pagination-height, 26px);

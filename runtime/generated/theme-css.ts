@@ -485,12 +485,16 @@ export const css = `:root[data-wl-theme-host], :root[data-wl-theme-host] body, [
 :is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table td.el-table__cell:not(.is-left, .is-right, .el-table__expanded-cell) > .cell.el-tooltip {
   margin-inline: auto;
 }
-/* 只桥接默认密度，保留 small、large 和业务内联尺寸。 */
-:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table--default :is(.el-table__header-wrapper, .el-table__fixed-header-wrapper) th {
+/* Element Plus 省略 size 时没有 --default 类。排除明确指定的密度，包括嵌套小表。 */
+:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) :is(.el-table, .el-table--default) :is(.el-table__header-wrapper, .el-table__fixed-header-wrapper) th:not(:where(.el-table--small *, .el-table--large *)) {
   height: var(--wl-table-header-height, 36px);
   font-size: var(--wl-font-size-body, 14px);
 }
-:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table--default .el-table__row {
+:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table .el-table__row:not(:where(.el-table--small *, .el-table--large *)) {
   height: var(--wl-table-row-height, 36px);
+}
+/* 让行高决定上下留白，保留多行内容、展开区和业务显式尺寸。 */
+:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table :is(.el-table__row, .el-table__header tr) > .el-table__cell:not(.el-table__expanded-cell, :where(.el-table--small *, .el-table--large *)) {
+  padding-block: 0;
 }
 `;

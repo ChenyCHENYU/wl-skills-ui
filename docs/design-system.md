@@ -1,22 +1,24 @@
 # 主题接入与验收
 
+首次选型见[平台与业务接入](enterprise-themes.md)。要新增集群，先交给设计方一份[附带两套实拍的选型单](theme-forms.md)。
+
 业务项目继承平台选择的风格。设计团队维护品牌差异，组件团队消费语义变量，业务开发者只处理页面行为。应用仓库无需保存客户色板、Excel、主题生成器或其他客户的模板。
 
 ## 先看同一张采购订单
 
-以下截图使用相同的 Vue 页面、Element Plus 和 34 条合成订单。点击订单可看详情，支持树筛选、日期、状态卡、重置和分页。图片只记录这套样例的效果。
+以下截图使用相同的 Vue 页面、Element Plus 和 34 条合成订单。点击订单可看详情，支持收起分类、按方式和日期查询、筛选状态、切换每页条数。示例只验证主题和基础组件，实际项目的 BaseTable、AG Grid 或私有组件需在各自页面验收。
 
 ### 新项目默认 · 华新
 
-![华新主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-walsin.png)
+![华新主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-walsin.png)
 
 ### 可选主题 · 标准
 
-![标准主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-base.png)
+![标准主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-base.png)
 
 ### 已有子应用 · 华新兼容
 
-![叠加旧 JH 适配的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-legacy.png)
+![叠加旧 JH 适配的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-legacy.png)
 
 | 验收对象 | 标准原生 | 华新原生 | 华新兼容样例 |
 | --- | --- | --- | --- |
@@ -77,7 +79,7 @@ appearance.dispose()
 
 ### 同一个包怎样供多个项目使用
 
-![同一页面中的两个 Vue 应用，左侧标准，右侧华新](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-parallel.png)
+![同一页面中的两个 Vue 应用，左侧标准，右侧华新](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-parallel.png)
 
 1. **独立系统**。每个文档的基座只装载本系统的主题。两个项目可以锁定不同包版本，分别使用标准与华新。颜色、偏好和登录配置不通过共享的 `localStorage` 或单例互相改写。包本身不保存用户偏好。
 2. **同一平台内的多个子应用**。优先由基座装载一次，子应用继承。子应用执行 `init --skills-only` 后，后续 `update` 沿用此选择。单独扫描子应用看不到平台入口时，在基座核验并留存浏览器证据。
@@ -146,18 +148,16 @@ pnpm exec wl-ui status --run-id "$RUN_ID"
 
 ## 设计团队如何提出与验证定制
 
-维护源只放在包的受控仓库。Excel 用于收集需求与验收，当前版本不自动导入 Excel。建议保留规范版本、页签、控件、状态、语义名、单位、示例和预期值。在审批前标记未映射项，明确区分已有缺陷修复和品牌差异。
-
-以下是一个独立的试色输入。基础值来自 `scripts/design-system/base.json`，品牌可参考同目录的 `walsin.json`。文件只填写差异，保存在内部维护环境。
+设计团队通过[Word 或 Excel 选型单](theme-forms.md)选定基础方案。用 `wl-ui theme import` 读取本包导出的表，生成仅含所选企业差异的 JSON。历史验收清单仍供人工对照，不直接导入任意 Excel。维护者将审批后的资产保存在受控位置。下例与选型单首页的填写示例一致。
 
 ```json
 {
-  "colors": { "primary": "#16685a" },
+  "schema": 1,
+  "id": "walsin-green",
+  "base": "walsin",
   "tokens": {
-    "radius-control": "10px",
-    "form-height": "34px",
-    "tree-radius": "$radius-control",
-    "shadow": "0px 4px 14px 0px rgba(0, 0, 0, 0.08)"
+    "color-primary": "#16685a",
+    "table-row-height": "40px"
   }
 }
 ```

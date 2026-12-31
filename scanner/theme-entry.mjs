@@ -6,6 +6,7 @@ import { stylesheetImports } from "./style-dependencies.mjs";
 
 const require = createRequire(import.meta.url);
 const PACKAGE = "@agile-team/wl-skills-ui";
+const loaders = new Set(["installDesignSystem", "installPlatformTheme", "mountProjectTheme"]);
 export const THEMES = require("../dist/theme-ids.json");
 export const { defaultTheme } = require("../standards/profiles.json");
 export const OLD_PACKAGE = "@agile-team/wk-skills-ui";
@@ -72,15 +73,26 @@ function invalidScope(value) {
     (value?.object?.name === "document" && ["body", "documentElement"].includes(value.property?.name));
 }
 
-function loader(call, entry) {
+function loader(call, entry, imports = []) {
   const { arg, name, line } = call;
   const properties = new Map(arg?.type === "ObjectExpression" ? arg.properties.filter(p =>
     p.type === "ObjectProperty" && !p.computed).map(p => [p.key.name ?? p.key.value, p.value]) : []);
   const scoped = properties.has("scope") && !invalidScope(properties.get("scope"));
   const local = properties.has("scope") || properties.has("document");
   // 外部品牌由平台校验。检查器不能据此读取任意文件名或套用内置色板。
-  const external = name === "installPlatformTheme" && properties.has("brands");
-  return { entry, line, theme: external ? null : option(arg, "theme", defaultTheme),
+  const asset = properties.get("brands")?.elements?.[0];
+  const path = asset?.type === "Identifier" && imports.find(n => n.specifiers.some(spec =>
+    spec.type === "ImportDefaultSpecifier" && spec.local.name === asset.name))?.source.value;
+  const brandImport = name === "mountProjectTheme" && path;
+  const external = properties.has("brands") && !brandImport;
+  const ownership = name === "mountProjectTheme" ? { role: option(arg, "role", "auto") } : {};
+  const allowed = properties.get("allowedThemes");
+  if (allowed && name !== "installDesignSystem") {
+    const list = allowed.type === "ArrayExpression" ? allowed.elements : undefined;
+    ownership.allowedThemes = list?.every(node => node?.type === "StringLiteral") ? list.map(item => item.value) : null;
+  }
+  return { entry, line, theme: external ? null : option(arg, "theme", defaultTheme), ...ownership,
+    ...(brandImport ? { brandImport } : {}),
     kind: local ? "local" : "loader", scoped, installer: name };
 }
 
@@ -103,7 +115,7 @@ function deferredScope(body, imports, entry) {
     if (!fn) continue;
     const statements = fn.type === "BlockStatement" ? fn.body : [{ type: "ExpressionStatement", expression: fn }];
     for (const candidate of entryCalls(statements, imports)) {
-      if (candidate.source === PACKAGE + "/theme" && ["installDesignSystem", "installPlatformTheme"].includes(candidate.name)
+      if (candidate.source === PACKAGE + "/theme" && loaders.has(candidate.name)
         && loader(candidate, entry).scoped) return { entry, line: candidate.line };
     }
   }
@@ -114,8 +126,8 @@ function inspectCalls(body, imports, entry, report, setup) {
   const installer = PACKAGE + "/theme";
   for (const call of entryCalls(body, imports)) {
     const { source: path, name, arg } = call;
-    if (path === installer && ["installDesignSystem", "installPlatformTheme"].includes(name)) {
-      const loaded = loader(call, entry);
+    if (path === installer && loaders.has(name)) {
+      const loaded = loader(call, entry, imports);
       if (setup) report.uncertain = entry;
       if (setup && loaded.scoped) report.deferredScope = loaded;
       else report.native.push(loaded);
@@ -169,6 +181,10 @@ export function recordStyle(specifier, entry, report, line = 1) {
   const theme = path.match(/(?:^|\/)@agile-team\/wl-skills-ui\/(?:dist\/themes|theme)\/([^/]+)\.css$/);
   if (theme) {
     report.native.push({ entry, line, theme: theme[1], kind: "css" });
+    return;
+  }
+  if (path === PACKAGE + "/styles/presets/managed-jh") {
+    report.styles.push({ entry, path });
     return;
   }
   if (/(?:^|\/)(?:css-var-compile|tokens)\.css$/i.test(path) ||
@@ -239,14 +255,19 @@ export function themeDiagnosis({ native, lock, legacy, uncertain, previousPackag
     return problem(`检测到多处主题装载（${globals.map(item => item.entry + " · " + (item.theme ?? "动态主题")).join("、")}）`,
       "全页只保留一个主题入口。需独立换肤时请分别指定项目容器 scope。");
   }
-  const invalid = native.find(item => item.theme !== null && !THEMES.includes(item.theme));
+  const denied = native.find(item => item.allowedThemes && (!item.allowedThemes.length ||
+    item.allowedThemes.some(id => !/^[a-z][a-z0-9-]{0,47}$/.test(id)) ||
+    (item.theme !== null && !item.allowedThemes.includes(item.theme))));
+  if (denied) return problem(denied.entry + " 的 allowedThemes 无效或未包含初始主题 " + denied.theme,
+    "请核对初始主题和平台允许列表，避免浏览器启动时报错。");
+  const invalid = native.find(item => item.theme !== null && !item.brandImport && !THEMES.includes(item.theme));
   if (invalid) {
     return problem(`${invalid.entry} 指定了未登记的主题 ${invalid.theme}`, `请选择已发布的主题 ${THEMES.join("、")}。`);
   }
   if (native.length > globals.length) {
     return review(`${active.entry} 声明独立容器或文档。请验证各项目主题及弹层归属，不按单一品牌替换颜色`);
   }
-  if (active.theme === null || uncertain) return review(`${active.entry} 的主题无法静态确定`);
+  if (active.theme === null || active.allowedThemes === null || uncertain) return review(`${active.entry} 的主题无法静态确定`);
   const kind = active.kind === "css" ? "静态样式" : `${active.installer} 调用`;
   return { ok: true, severity: "info", description: `${active.entry} 已声明原生主题 ${active.theme}（${kind}）`, suggestion: "" };
 }

@@ -48,7 +48,14 @@ export const SCANNER_ACTIONS = {
 
 /** Metadata states possible writes, including conditional writes; readOnly means no disk writes. */
 export const CLI_COMMANDS = [
-  { name: "init", family: "local", options: { ...INSTALL, theme: { type: "string" } }, summary: "安装本包规则、技能及接入贡献", sideEffects: "非 --dry-run 写项目入口、manifest 和选定样式，默认配置所选客户端的 MCP", readOnly: false },
+  { name: "init", family: "local", options: { ...INSTALL, theme: { type: "string" }, role: { type: "string" } }, summary: "安装本包规则、技能及接入贡献", sideEffects: "非 --dry-run 写项目入口、manifest 和选定样式，默认配置所选客户端的 MCP", readOnly: false },
+  { name: "theme", family: "local", options: { ...PROJECT, json: { type: "boolean" }, "dry-run": { type: "boolean" }, out: { type: "string" },
+    id: { type: "string" }, from: { type: "string" }, all: { type: "boolean" } },
+    positionals: "<action> [id|file]", actions: ["status", "use", "list", "create", "export", "import", "diff", "verify", "preview"],
+    summary: "查看、切换和验证项目主题，导出或导入企业设计资料", readOnly: false,
+    sideEffects: "status、list、diff、verify 只读；use 更新项目绑定及托管入口；create、import 写主题资产；export、preview 写输出目录",
+    actionEffects: { status: NONE, list: NONE, diff: NONE, verify: NONE, use: "非 --dry-run 写主题绑定和托管入口", import: "非 --dry-run 写主题资产",
+      export: "写设计资料", create: "写主题资产", preview: "写预览文件" } },
   { name: "update", family: "local", options: INSTALL, summary: "按本包所有权基线更新安装贡献", sideEffects: "非 --dry-run 更新入口、manifest 和接入贡献，默认同步所选客户端的 MCP，保留项目偏好和用户修改", readOnly: false },
   { name: "diff", family: "local", options: PROJECT, strict: false, summary: "比较本包安装贡献", sideEffects: NONE, readOnly: true },
   { name: "clean", family: "local", options: { ...PROJECT, "dry-run": { type: "boolean", default: false } }, strict: false, summary: "清理本包未修改的安装贡献", sideEffects: "非 --dry-run 删除本包拥有且未修改的贡献和 manifest", readOnly: false },

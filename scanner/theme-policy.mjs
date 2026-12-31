@@ -115,7 +115,7 @@ function importedWriters(body, inherits, lineOffset, report) {
     const path = node.source.value;
     const jh = colorModule.test(path);
     if (!jh && (!inherits || !path.startsWith(uiPackage + "/"))) continue;
-    const names = jh ? ["updateElementPlusTheme"] : ["installPlatformTheme", "installDesignSystem", "installBrandThemeLock"];
+    const names = jh ? ["updateElementPlusTheme"] : ["installPlatformTheme", "installDesignSystem", "installBrandThemeLock", "mountProjectTheme"];
     for (const spec of node.specifiers) {
       if (spec.importKind === "type") continue;
       const namespace = spec.type === "ImportNamespaceSpecifier";

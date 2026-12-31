@@ -13,7 +13,7 @@ description: |
 
 # wl-skills-ui
 
-主题装载、品牌定制和换肤冲突先核对基座与已有入口，再读 `skills/runtime/design-tokens/SKILL.md`。企业主题接入查 `docs/enterprise-themes.md`。使用 `wl_ui_check` 或 `wl-ui check`，按项目职责核对入口和越权覆盖，另验登录与联邦生命周期。业务项目不复制主题维护源。若项目已由独立主题服务管理，保留其原有接入。
+主题装载、企业填表、品牌定制和换肤冲突先用 `wl-ui theme status` 核对基座与已有入口，再读 `skills/runtime/design-tokens/SKILL.md`。企业主题接入查 `docs/enterprise-themes.md`。使用 `wl_ui_check` 或 `wl-ui check`，按项目职责核对入口和越权覆盖，另验登录与联邦生命周期。业务项目不复制主题维护源。若项目已由独立主题服务管理，保留其原有接入。
 
 Use deterministic project facts before reading or editing business source. Rules,
 severity, enabled profiles, and fixability come from machine-readable manifests;

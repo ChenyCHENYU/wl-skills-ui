@@ -35,9 +35,9 @@ function runMcp(project, name, args = {}) {
   return JSON.parse(run.stdout.trim());
 }
 
-test("protocol inventory projects all 25 actual CLI registrations with exact declared options and effects", () => {
+test("protocol inventory projects all 26 actual CLI registrations with exact declared options and effects", () => {
   const inventory = protocol.describe().inventory;
-  assert.equal(CLI_COMMANDS.length, 25);
+  assert.equal(CLI_COMMANDS.length, 26);
   assert.equal(new Set(CLI_COMMANDS.map((command) => command.name)).size, CLI_COMMANDS.length);
   assert.deepEqual(inventory.commands, publicCliInventory());
   for (const registration of CLI_COMMANDS) {
@@ -49,6 +49,9 @@ test("protocol inventory projects all 25 actual CLI registrations with exact dec
   const commands = Object.fromEntries(inventory.commands.map((command) => [command.name, command]));
   for (const name of ["scan", "audit", "fix", "all", "task", "add-preset", "add-vendor", "snapshot", "exempt", "contract"]) assert.equal(commands[name].readOnly, false, name);
   for (const name of ["route", "explain", "status", "rules", "profiles", "diff", "drift", "doctor"]) assert.equal(commands[name].readOnly, true, name);
+  assert.equal(commands.theme.actionEffects.status, "无写入");
+  assert.ok(commands.theme.actions.includes("import"));
+  assert.equal(commands.init.parameters.properties.role.type, "string");
   assert.equal(commands.fix.parameters.properties["plan-hash"].type, "string");
   assert.equal(commands.fix.parameters.properties["rule"], undefined);
   assert.equal(commands.fix.parameters.properties.confirm, undefined);

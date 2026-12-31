@@ -1,0 +1,30 @@
+// JH 兼容层只适配组件。主题变量来自 mountProjectTheme，既不导入固定皮肤，也不启用旧品牌锁。
+// 已接管的主应用没有兼容标记。嵌套的独立品牌容器自行管理，避免共享全局补偿样式。
+@use "sass:meta";
+
+// 原组件规则包含 html body 选择器。样式查询保留这些选择器的含义。
+html[data-wl-theme-compat] {
+  --wl-jh-compat: enabled;
+}
+
+[data-wl-theme-scope] {
+  --wl-jh-compat: disabled;
+}
+
+@container style(--wl-jh-compat: enabled) {
+  @include meta.load-css("../element/index");
+  @include meta.load-css("../vendors/index");
+
+  .ag-root-wrapper {
+    --ag-row-height: var(--wl-table-row-height);
+    --ag-header-height: var(--wl-table-header-height);
+    --ag-group-header-height: var(--wl-table-header-height);
+    --ag-font-size: var(--wl-font-size-body);
+    --ag-background-color: var(--wl-surface-panel);
+    --ag-odd-row-background-color: var(--wl-surface-panel);
+    --ag-foreground-color: var(--wl-text-primary);
+    --ag-header-background-color: var(--wl-fill-color-lighter);
+    --ag-header-foreground-color: var(--wl-text-primary);
+    border-radius: var(--wl-radius-control);
+  }
+}

@@ -10,9 +10,10 @@
  *   I005 — 声明和本地组件版本与推荐组合的匹配情况
  */
 import { existsSync } from 'node:fs';
-import { THEMES, inspectThemeEntries, themeDiagnosis } from "./theme-entry.mjs";
+import { getBrand } from "../bin/theme-catalog.mjs";
+import { inspectThemeEntries, themeDiagnosis } from "./theme-entry.mjs";
 import { join } from 'node:path';
-import { resolveThemeRole } from "../standards/profiles-loader.mjs";
+import { resolveThemeRole, resolveThemeId } from "../standards/profiles-loader.mjs";
 import { inspectThemeOwnership } from "./theme-ownership.mjs";
 import { inspectThemePolicy } from "./theme-policy.mjs";
 import { checkIntegrationPeers } from "./integration-peers.mjs";
@@ -43,15 +44,18 @@ export function checkIntegration(projectRoot, resolution, options = {}) {
     if (options.theme !== undefined || options.role || options.entry || options.remoteEntry) throw Error("独立审计项目不使用 JH 或 Element 的主题装载检查。");
     return checkIntegrationPeers(projectRoot, resolution.profile.peers);
   }
-  if (options.theme !== undefined && !THEMES.includes(options.theme)) throw Error("未知主题，请选择 walsin 或 base。");
+  const bound = resolveThemeId(projectRoot);
+  if (bound !== undefined) getBrand(projectRoot, bound);
+  if (options.theme !== undefined) getBrand(projectRoot, options.theme);
+  if (bound !== undefined && options.theme === undefined) options = { ...options, theme: bound };
   const role = resolveThemeRole(projectRoot, options.role);
   if (role) return enterpriseChecks(projectRoot, role, options);
   if (options.entry || options.remoteEntry) throw Error("自定义入口检查需要指定 --role 或 wlSkills.ui.themeRole。");
   const profile = resolution.explicit ? resolution.profile : null;
   const entries = inspectThemeEntries(projectRoot);
-  const platform = entries.native.find(n => n.installer === "installPlatformTheme");
-  if (options.theme !== undefined && !platform) return enterpriseChecks(projectRoot, entries.legacy ? "legacy" : "host", options);
-  if (platform) return enterpriseChecks(projectRoot, platform.scoped ? "scoped" : "host", options);
+  const platform = entries.native.find(n => ["installPlatformTheme", "mountProjectTheme"].includes(n.installer));
+  if (options.theme !== undefined && !platform) return enterpriseChecks(projectRoot, entries.legacy ? "legacy" : "standalone", options);
+  if (platform) return enterpriseChecks(projectRoot, platform.scoped ? "scoped" : platform.role || "host", options);
   if (resolution.profile?.mode === "skin" && !resolution.agOnly && entries.legacy && !entries.native.length) {
     // 普通老项目保持 I001–I005 与宽松的 runtime 引用判定。确认联邦双入口后才自动启用双路径核验。
     const ownership = inspectThemeOwnership({ projectRoot, role: "legacy" });
@@ -158,7 +162,11 @@ function enterpriseChecks(projectRoot, role, { entry, remoteEntry, theme: expect
   const initial = inherited ? null : role === "legacy" && owner?.legacy.tokens ? "walsin" :
     owner?.native.length === 1 ? owner.native[0].theme : null;
   const label = inherited ? "继承宿主，品牌由宿主确认" : initial ? "初始主题 " + initial : "初始主题待确认";
-  if (expected !== undefined && (initial !== expected || ownership.entries.some(e => e.uncertain))) {
+  const bound = resolveThemeId(projectRoot);
+  if (bound && expected !== bound) ownership.findings.push({ code: "THEME_BINDING", severity: "error",
+    file: "wlSkills.ui.theme", line: 1, message: "项目绑定 " + bound + " 与要求的 " + expected + " 不一致。",
+    suggestion: "请核对项目声明与构建流程中的主题要求。" });
+  if (expected !== undefined && (initial !== expected || ownership.entries.some(e => e.uncertain || e.native.some(n => n.theme !== expected)))) {
     const ref = owner?.native[0];
     ownership.findings.push({ code: "THEME_EXPECTED", severity: "error", file: ref?.entry || owner?.file || ".", line: ref?.line || 1,
       message: "不能确认入口符合要求的 " + expected + "。当前" + label + "。",

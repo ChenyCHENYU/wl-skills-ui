@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, type Ref } from "vue";
-import { Box, CircleCheck, Clock, Document, FolderOpened, RefreshLeft, Search, Van } from "@element-plus/icons-vue";
+import { FolderOpened, RefreshLeft, Search, View, Fold, Expand } from "@element-plus/icons-vue";
 
 const themes = { base: "标准", walsin: "华新", legacy: "华新 · 兼容" };
 type Theme = keyof typeof themes;
@@ -20,12 +20,14 @@ const materials = [
 ] as const;
 const steps = ["待确认", "待到货", "已完成"] as const;
 const statuses = ["全部订单", ...steps];
-const icons = [Document, Clock, Van, CircleCheck];
+const modes = ["框架采购", "询价采购", "直接采购"];
+const showTree = ref(true);
+const mode = ref("");
 const sampleStates = [0, 1, 2, 1, 1, 0, 2, 1, 1, 1, 2];
 const orders = Array.from({ length: 34 }, (_, i) => {
   const [group, item, supplier, price] = materials[i % materials.length];
   return {
-    id: "PO-2609" + (1036 - i), group, item, supplier,
+    id: "PO-2609" + (1036 - i), group, item, supplier, mode: modes[(i + Math.floor(i / 9)) % 3],
     date: "2026-09-" + (10 + Math.floor(i / 2)),
     amount: price * (1 + Math.floor(i / materials.length)),
     status: steps[sampleStates[i % sampleStates.length]],
@@ -46,53 +48,55 @@ const selected = ref("全部物料");
 const status = ref(statuses[0]);
 const keyword = ref("");
 const delivery = ref("");
-const filter = ref({ keyword: "", date: "" });
+const filter = ref({ keyword: "", date: "", mode: "" });
 const page = ref(1);
-const size = 8;
+const size = ref(20);
 const scoped = computed(() => orders.filter(row =>
   (selected.value === "全部物料" || row.group === selected.value || row.item === selected.value)
+  && (!filter.value.mode || row.mode === filter.value.mode)
   && (!filter.value.date || row.date === filter.value.date)
   && [row.id, row.item, row.supplier].some(value => value.includes(filter.value.keyword)),
 ));
 const byStatus = (value: string) => value === statuses[0] ? scoped.value : scoped.value.filter(row => row.status === value);
 const results = computed(() => byStatus(status.value));
-const rows = computed(() => results.value.slice((page.value - 1) * size, page.value * size));
+const rows = computed(() => results.value.slice((page.value - 1) * size.value, page.value * size.value));
 const currency = new Intl.NumberFormat("zh-CN", { minimumFractionDigits: 2 });
 const total = computed(() => currency.format(results.value.reduce((sum, row) => sum + row.amount, 0)));
 const detail = ref<typeof orders[number]>();
 const open = ref(false);
 
+function view(row: typeof orders[number]) {
+  detail.value = row;
+  open.value = true;
+}
+
 function search() {
-  filter.value = { keyword: keyword.value.trim().toUpperCase(), date: delivery.value };
+  filter.value = { keyword: keyword.value.trim().toUpperCase(), date: delivery.value, mode: mode.value };
   page.value = 1;
 }
 
 function reset() {
   selected.value = tree[0].label;
   status.value = statuses[0];
-  keyword.value = delivery.value = "";
+  keyword.value = delivery.value = mode.value = "";
   search();
 }
 </script>
 
 <template>
   <header class="masthead">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" width="32" height="32" fill="currentColor" aria-hidden="true">
-        <path d="M16 1 31 9 16 17 1 9Z" /><path d="M1 13 16 21 31 13V18L16 26 1 18Z" opacity=".65"/>
-        <path d="M1 21 16 29 31 21V24L16 32 1 24Z" opacity=".35"/>
-      </svg>
-      <strong>采购协同</strong><span>采购订单</span><ElTag type="info" size="small">模拟数据</ElTag>
+    <div class="brand"><span>采购管理</span><span aria-hidden="true">/</span><strong>采购订单</strong>
+      <span class="badge">组件示例 · 模拟数据</span>
     </div>
     <nav v-if="current && select" aria-label="切换设计体系">
       <button v-for="(name, id) in themes" :key="id" :aria-pressed="current.value === id" @click="select(id)">{{ name }}</button>
     </nav>
-    <ElTag v-else>企业试色 · 未发布</ElTag>
+    <span v-else class="badge">企业试色 · 未发布</span>
   </header>
 
-  <main>
-    <aside class="panel">
-      <h2><ElIcon><Box /></ElIcon>物料分类</h2>
+  <main :class="{ wide: !showTree }">
+    <aside v-show="showTree" class="panel">
+      <h2>物料分类</h2>
       <ElTree
         :data="tree" :current-node-key="selected" node-key="label" highlight-current default-expand-all
         :expand-on-click-node="false" :indent="20" @node-click="node => { selected = node.label; page = 1 }"
@@ -106,16 +110,15 @@ function reset() {
       </ElTree>
     </aside>
 
-    <section class="panel ledger">
-      <div class="summary" role="group" aria-label="按订单状态筛选">
-        <button v-for="(name, i) in statuses" :key="name" :aria-pressed="name === status" @click="status = name; page = 1">
-          <ElIcon><component :is="icons[i]" /></ElIcon>
-          {{ name }}<strong>{{ byStatus(name).length }}</strong>
-        </button>
-      </div>
-      <ElForm class="query" @submit.prevent="search">
+    <section class="ledger">
+      <ElForm class="query panel" @submit.prevent="search">
         <ElFormItem label="关键词">
           <ElInput v-model="keyword" placeholder="订单号、物料或供应商" clearable />
+        </ElFormItem>
+        <ElFormItem label="采购方式">
+          <ElSelect v-model="mode" placeholder="全部" clearable>
+            <ElOption v-for="item in modes" :key="item" :value="item" :label="item" />
+          </ElSelect>
         </ElFormItem>
         <ElFormItem label="交货日期">
           <ElDatePicker v-model="delivery" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" :default-value="new Date(2026, 8, 1)" />
@@ -125,28 +128,48 @@ function reset() {
           <ElButton :icon="RefreshLeft" @click="reset">重置</ElButton>
         </div>
       </ElForm>
-      <ElTable :data="rows" row-key="id" empty-text="无匹配订单，请调整筛选条件">
-        <ElTableColumn align="center" header-align="center" label="采购单号" min-width="140">
-          <template #default="{ row }">
-            <ElLink type="primary" @click="detail = row; open = true">{{ row.id }}</ElLink>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn align="center" header-align="center" show-overflow-tooltip prop="item" label="物料名称" min-width="112" />
-        <ElTableColumn align="center" header-align="center" show-overflow-tooltip prop="supplier" label="供应商" min-width="112" />
-        <ElTableColumn align="center" header-align="center" label="含税金额（元）" min-width="154">
-          <template #default="{ row }">{{ currency.format(row.amount) }}</template>
-        </ElTableColumn>
-        <ElTableColumn align="center" header-align="center" show-overflow-tooltip prop="date" label="交货日期" min-width="132" />
-        <ElTableColumn align="center" header-align="center" label="订单状态" min-width="104">
-          <template #default="{ row }">
-            <ElTag :type="row.status === steps[0] ? 'warning' : row.status === steps[1] ? 'primary' : 'success'">{{ row.status }}</ElTag>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-      <footer>
-        <span>筛选合计 <strong>¥ {{ total }}</strong></span>
-        <ElPagination v-model:current-page="page" layout="total, prev, pager, next" background :page-size="size" :total="results.length" />
-      </footer>
+      <div class="panel results">
+        <div class="toolbar">
+          <button class="toggle" :aria-label="showTree ? '收起物料分类' : '展开物料分类'" :aria-expanded="showTree" @click="showTree = !showTree">
+            <ElIcon><Fold v-if="showTree" /><Expand v-else /></ElIcon>
+          </button>
+          <div class="filters" role="group" aria-label="按订单状态筛选">
+            <button v-for="name in statuses" :key="name" :aria-pressed="name === status" @click="status = name; page = 1">
+              {{ name }} <span>{{ byStatus(name).length }}</span>
+            </button>
+          </div>
+          <span class="total">含税合计 <strong>¥ {{ total }}</strong></span>
+        </div>
+        <ElTable :data="rows" row-key="id" height="100%" border empty-text="无匹配订单，请调整筛选条件">
+          <ElTableColumn type="index" :index="(page - 1) * size + 1" width="58" label="序号" align="center" header-align="center" />
+          <ElTableColumn align="center" header-align="center" label="采购单号" min-width="140">
+            <template #default="{ row }">
+              <ElLink type="primary" @click="view(row)">{{ row.id }}</ElLink>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn align="center" header-align="center" show-overflow-tooltip prop="item" label="物料名称" min-width="112" />
+          <ElTableColumn align="center" header-align="center" show-overflow-tooltip prop="supplier" label="供应商" min-width="112" />
+          <ElTableColumn align="center" header-align="center" prop="mode" label="采购方式" min-width="100" />
+          <ElTableColumn align="center" header-align="center" label="含税金额（元）" min-width="154">
+            <template #default="{ row }">{{ currency.format(row.amount) }}</template>
+          </ElTableColumn>
+          <ElTableColumn align="center" header-align="center" show-overflow-tooltip prop="date" label="交货日期" min-width="132" />
+          <ElTableColumn align="center" header-align="center" label="订单状态" min-width="104">
+            <template #default="{ row }">
+              <ElTag size="small" effect="dark" :type="row.status === steps[0] ? 'warning' : row.status === steps[1] ? 'primary' : 'success'">{{ row.status }}</ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn align="center" header-align="center" label="操作" fixed="right" width="70">
+            <template #default="{ row }">
+              <ElButton link type="primary" :icon="View" :aria-label="'查看订单 ' + row.id" title="查看详情" @click="view(row)" />
+            </template>
+          </ElTableColumn>
+        </ElTable>
+        <footer>
+          <span>共 {{ results.length }} 条</span>
+          <ElPagination v-model:current-page="page" v-model:page-size="size" :page-sizes="[10,20,30]" layout="prev, pager, next, sizes" background :total="results.length" @size-change="page = 1" />
+        </footer>
+      </div>
     </section>
   </main>
   <ElDialog v-model="open" title="订单详情" width="min(520px, 94vw)" append-to-body destroy-on-close>
@@ -167,7 +190,7 @@ body {
   margin: 0;
   background: var(--wl-surface-page, var(--el-bg-color-page));
   color: var(--wl-text-primary, var(--el-text-color-primary));
-  font: 14px/1.5 var(--wk-font-family-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font: var(--wl-font-size-body, 14px)/1.5 var(--wk-font-family-sans, "PingFang SC", "Microsoft YaHei", sans-serif);
   font-variant-numeric: tabular-nums;
 }
 #app {
@@ -176,31 +199,32 @@ body {
   --radius: var(--wl-radius-control, var(--el-border-radius-base));
   --line: var(--el-border-color-lighter);
 }
-.masthead, .brand, .brand strong, nav, h2, .category, .summary button, footer, .actions {
+#app { height: 100dvh; display: flex; flex-direction: column; }
+.masthead, .brand, nav, footer, .actions, .toolbar, .category, .filters {
   display: flex;
   align-items: center;
 }
-.masthead, footer { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.masthead, footer { justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .masthead {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  padding: 16px 28px;
+  padding: 8px 16px;
+  min-height: 30px;
 }
-.brand { gap: 12px; }
-.brand svg { color: var(--accent); }
-.brand strong { font-size: 19px; letter-spacing: .5px; }
-.brand strong::after { content: ""; height: 18px; border-right: 1px solid var(--el-border-color); margin: 0 6px 0 18px; }
-nav { background: var(--el-fill-color-light); padding: 4px; border-radius: calc(var(--radius) + 2px); }
-nav button, .summary button {
+.brand { gap: 10px; color: var(--el-text-color-regular); }
+.brand strong { color: var(--el-text-color-primary); }
+.badge { font-size: 12px; color: var(--el-text-color-regular); background: var(--el-fill-color-light); padding: 2px 8px; border-radius: 4px; }
+nav { background: var(--el-fill-color-light); padding: 2px; border-radius: var(--radius); }
+nav button, .toolbar button {
   font: inherit;
   color: var(--el-text-color-regular);
   cursor: pointer;
   border: none;
   background: transparent;
-  border-radius: var(--radius);
+  white-space: nowrap;
 }
-nav button { padding: 5px 16px; }
-nav button:hover, .summary button:hover { color: var(--accent); }
+nav button { padding: 4px 14px; border-radius: var(--radius); font-size: 13px; }
+nav button:hover, .toolbar button:hover { color: var(--accent); }
 nav button[aria-pressed="true"] {
   color: var(--accent);
   background: var(--panel);
@@ -208,57 +232,68 @@ nav button[aria-pressed="true"] {
   box-shadow: var(--el-box-shadow-lighter);
 }
 main {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: clamp(202px, 17%, 250px) minmax(0, 1fr);
-  gap: 16px;
-  margin: 22px auto;
-  padding: 0 24px;
-  max-width: 1560px;
+  grid-template-columns: clamp(200px, 17%, 250px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px;
 }
+main.wide { grid-template-columns: minmax(0, 1fr); }
 .panel {
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: calc(var(--radius) + 4px);
+  border-radius: var(--wl-panel-radius);
   background: var(--panel);
   min-width: 0;
 }
-aside.panel { padding-inline: 12px; }
-h2 { font-size: 16px; gap: 8px; margin: 0 10px 18px; }
-h2 .el-icon { color: var(--accent); }
-.category { flex: 1; gap: 8px; padding-right: 12px; }
-.category .el-icon { color: var(--accent); font-size: 16px; }
+aside.panel { padding: 0 8px 8px; overflow: auto; }
+h2 { font-size: var(--wl-font-size-body); margin: 0 6px 6px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.category { flex: 1; gap: 6px; padding-right: 10px; }
+.category .el-icon { color: var(--accent); }
 .category small { margin-left: auto; opacity: .75; font-size: 12px; }
-.summary {
+.ledger { display: grid; min-height: 0; grid-template-rows: auto minmax(0,1fr); gap: 12px; }
+.query {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(220px, 1.25fr) repeat(2, minmax(180px, 1fr)) auto;
+  padding: 14px;
+  gap: var(--wl-form-gap) 22px;
+  align-items: center;
 }
-.summary button {
-  padding: 14px 18px;
-  gap: 10px;
-  border: 1px solid var(--line);
-}
-.summary button[aria-pressed="true"] {
+#app .query .el-form-item { margin-bottom: 0; min-width: 0; }
+.query .el-date-editor { width: 100%; }
+.actions { justify-self: end; }
+#app .actions .el-button { height: var(--wl-form-height); padding-block: 0; font-size: var(--wl-form-font-size); }
+.results { padding: 0 14px; min-height: 0; display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+.toolbar { gap: 10px; flex-wrap: wrap; padding: 8px 0; }
+.toolbar .toggle { display: grid; place-items: center; font-size: 17px; color: var(--accent); padding: 5px; border-right: 1px solid var(--line); padding-right: 12px; }
+.filters { gap: 2px; flex-wrap: wrap; }
+.filters button { padding: 5px 10px; border-radius: var(--radius); }
+.filters span { margin-left: 3px; font-size: 12px; }
+.filters button[aria-pressed="true"] {
   color: var(--accent);
-  border-color: var(--el-color-primary-light-5);
   background: var(--el-color-primary-light-9);
+  font-weight: 600;
 }
-.summary .el-icon { font-size: 19px; }
-.summary strong { margin-left: auto; font-size: 24px; font-weight: 600; }
-.query { margin: 20px 0 calc(20px - var(--wl-form-gap, 0px)); display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; }
-.query .el-form-item, .actions { margin-bottom: var(--wl-form-gap); }
-.query .el-form-item:first-child { flex: 1 0 280px; }
-.actions { margin-left: auto; }
-footer { padding-top: 20px; color: var(--el-text-color-regular); }
-footer strong { margin-left: 6px; color: var(--el-text-color-primary); font-size: 16px; }
-@media (max-width: 1050px) {
-  .summary button { padding: 8px; gap: 4px; }
-  .summary strong { font-size: 18px; }
-  main { padding: 0 12px; }
+.total { margin-left: auto; color: var(--el-text-color-regular); font-size: 13px; }
+.total strong { margin-left: 4px; color: var(--el-text-color-primary); }
+footer { padding: 10px 0; color: var(--el-text-color-regular); }
+@media (max-width: 1100px) {
+  .query { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters button { padding: 5px; }
 }
 @media (max-width: 820px) {
-  main { grid-template-columns: minmax(0, 1fr); }
-  aside.panel { max-height: 164px; overflow: auto; }
-  .summary { grid-template-columns: repeat(2, 1fr); }
+  main { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0, 1fr); }
+  main.wide { grid-template-rows: minmax(0, 1fr); }
+  aside.panel { max-height: 140px; }
+}
+@media (max-width: 620px), (max-height: 550px) {
+  #app { min-height: 100dvh; height: auto; }
+  main { display: block; }
+  aside.panel { margin-bottom: 10px; }
+  .ledger { grid-template-rows: auto 520px; }
+  .query { grid-template-columns: 1fr; }
+  .toolbar { gap: 4px; }
+  .filters button { font-size: 12px; }
+  footer .el-pagination { flex-wrap: wrap; row-gap: 8px; }
 }
 </style>

@@ -241,13 +241,18 @@ if (subcommand === "init") {
   }
   console.log(`# wl-skills-ui 接入指引
 
-安装后按部署方式二选一。基座已装载主题时，子应用直接继承。
+首次接入
+   npx wl-ui init
+   选择业务应用、平台基座或组件库。默认华新，组件库与固定继承子应用跟随平台。
+   已接入工程可用 npx wl-ui theme status 查看绑定，托管入口用 npx wl-ui theme use <标识> 主动切换。
+   更新包保留原选择。已有手写入口请复核后单独迁移，不要叠加装载。
+
+手写入口参考（已有托管入口时无需重复添加）
 
 原生接入（新项目）
-   由基座在入口调用一次，默认使用华新 walsin。
-   import { installDesignSystem } from '@agile-team/wl-skills-ui/theme';
-   const design = installDesignSystem();
-   需要切换时调用 design.setTheme('base')。固定主题也可改用 /theme/walsin.css。
+   import { mountProjectTheme } from '@agile-team/wl-skills-ui/theme';
+   const appearance = mountProjectTheme({ role: 'host', theme: 'walsin', allowedThemes: ['walsin'] });
+   基座只执行一次，组件库与子应用读取设计变量。
 
 兼容接入（旧项目）
    全局 SCSS 预设自带令牌，保留现有接入时无需重复引入。

@@ -32,6 +32,7 @@
   --wk-grid-row-selected-bg: rgba(var(--el-color-primary-rgb), 0.07);
   --ag-background-color: #ffffff;
   --ag-odd-row-background-color: #ffffff;
+  --ag-foreground-color: #374151;
   --ag-header-background-color: #fafafa;
   --ag-header-foreground-color: #374151;
   --ag-border-color: rgba(0, 0, 0, 0.06);
@@ -59,14 +60,14 @@
 
 // ── 表头 ──────────────────────────────────────────────────────────────────────
 .ag-header {
-  background-color: #fafafa !important;
+  background-color: var(--ag-header-background-color, #fafafa) !important;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06) !important;
-  min-height: 36px !important;
+  min-height: var(--ag-header-height, 36px) !important;
 }
 
 // 行高由上方 --ag-header-height / --ag-group-header-height 变量驱动，
 // 不再强制 .ag-header-row 的 height（强制行高与 ag-grid 分组行定位冲突）。
-// 分组表头兜底（wl-ui-ep 76f9dfa 验证）：真实存在分组行时强制两行各 36px，
+// 分组表头兜底（wl-ui-ep 76f9dfa 验证）：真实存在分组行时按当前主题表头行高计算两行，
 // 兼容共享 AG 适配层不透传 groupHeaderHeight 的存量场景；:has 只在分组时命中。
 .ag-header:has(.ag-header-row-column-group) {
   height: calc(var(--ag-header-height, 36px) * 2) !important;
@@ -82,11 +83,11 @@
 }
 
 .ag-header-cell {
-  height: 36px !important;
+  height: var(--ag-header-height, 36px) !important;
   padding: 0 8px !important;
-  font-size: 13px !important;
+  font-size: var(--ag-font-size, 13px) !important;
   font-weight: 600 !important;
-  color: #374151 !important;
+  color: var(--ag-header-foreground-color, #374151) !important;
   letter-spacing: 0.02em;
   display: flex !important;
   align-items: center !important;
@@ -145,9 +146,9 @@
 }
 
 .ag-header-cell-text {
-  font-size: 13px;
+  font-size: var(--ag-font-size, 13px);
   font-weight: 600;
-  color: #374151;
+  color: var(--ag-header-foreground-color, #374151);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -157,17 +158,17 @@
 
 // ── 行 ────────────────────────────────────────────────────────────────────────
 .ag-row {
-  font-size: 13px !important;
+  font-size: var(--ag-font-size, 13px) !important;
   color: var(--el-text-color-primary) !important;
   border-bottom-color: var(--el-border-color-lighter) !important;
   transition: background-color 0.12s ease;
 }
 
 .ag-row-even {
-  background-color: #ffffff;
+  background-color: var(--ag-background-color, #ffffff);
 }
 .ag-row-odd {
-  background-color: #ffffff;
+  background-color: var(--ag-background-color, #ffffff);
 }
 
 .ag-row:not(.ag-row-selected):hover,
@@ -189,8 +190,8 @@
 
 // ── 单元格 ────────────────────────────────────────────────────────────────────
 .ag-cell {
-  font-size: 13px !important;
-  color: #374151;
+  font-size: var(--ag-font-size, 13px) !important;
+  color: var(--ag-foreground-color, #374151);
   padding: 0 8px !important;
   border-right-color: transparent !important;
 }
@@ -631,7 +632,7 @@ html [data-wl-ui-scrollbar="table"] .ag-body-horizontal-scroll-viewport {
 // 用 ::before 注入 SVG 动画徽标
 .ag-overlay-loading-center {
   // AG Grid 默认插入 Loading...；统一文字层级并避免声明落在嵌套规则之后。
-  font-size: 13px !important;
+  font-size: var(--ag-font-size, 13px) !important;
   font-weight: 500 !important;
   color: #57606a !important;
   letter-spacing: 0.02em !important;

@@ -15,53 +15,46 @@
 
 ## 一套设计体系，两种交付路径
 
-**从 1.25.0 起，首次接入默认华新 `walsin`。** 仅安装依赖不会修改页面。标准风格用 `base`，独立审计项目继续沿用自身设计体系。
+**包里维护标准，集群只选一次。** 首次装载默认华新 `walsin`，通用标准版为 `base`。安装依赖本身不改变页面。新增企业品牌不会改变已选主题。
 
-平台能改时，由基座装载主题，组件读取设计变量。平台暂时不能改时，业务子应用沿用兼容皮肤。**两条路径共用包内设计令牌，同一页面只选一种。** 业务工程无需维护客户色板或复制一套样式。
+过去，每个子应用要自己维护皮肤，还可能被平台登录时写入的颜色覆盖。现在可以由**基座统一装载**，让组件库和同页子应用继承。**平台暂时不能改**时，业务工程也能直接装载同一套设计令牌，JH 项目可使用兼容样式。两条路径共享色板、字号、尺寸和组件映射。
 
-过去，子应用各自加载皮肤，登录后平台还可能重写颜色。主题换一次，样式表、组件覆盖、运行时保护和检查规则都要逐项核对。现在由包统一生成样式、映射及保护值，检查器会指出重复装载、未知主题和旧锁冲突。
+### 第一次用，在工程根目录运行
 
-| 你的工程 | 接入位置 | 推荐做法 |
+```sh
+pnpm add @agile-team/wl-skills-ui
+pnpm exec wl-ui init
+```
+
+在交互终端选择工程职责。新工程按两次回车即可采用默认业务应用和华新。组件库、固定继承的子应用只选职责。
+
+| 在哪里运行 | 向导中选择 | 工程需要做的事 |
 | --- | --- | --- |
-| 普通独立应用 | 应用入口一次 | 默认华新原生 `walsin`，可显式选择 `base` |
-| 华新 JH 项目 | 已有 JH 平台依赖或 Kit 绑定 `wl-jh` | 常规初始化沿用华新兼容入口。已由基座控主题时只接入检查 |
-| 可改造的平台和自研组件库 | 基座入口与组件源头 | 基座选固定样式或动态装载器，组件消费 `--wl-*` |
-| 基座已统一装载的子应用 | 继承当前文档 | 只接入检查能力，避免再写全局样式 |
-| 同页并行的两个原生项目 | 各自已挂载的容器 | 用 `scope` 区分品牌，弹层挂回各自容器 |
-| 暂时不能改平台的华新项目 | 保留历史入口 | 沿用 JH、Base、AG Grid 等兼容适配，升级不强制换肤 |
-| Robot_Admin | 原项目主题服务 | 仅使用适用的审计规则，不注入华新主题 |
+| systemApp 等主应用 | 平台基座 → 华新、标准或已登记企业主题 | 平台先启动。登录、偏好设置复用同一实例 |
+| 私有组件库 | 组件库 | 组件样式引用设计变量。不会安装全局主题，也不会自动重写组件源码 |
+| 业务工程，既要单独开发又要嵌入平台 | 业务应用 → 选定独立运行的主题 | 同文档已有匹配基座时复用，否则自己装载。绑定不同会提示冲突 |
+| 始终跟随平台 | 更多方式 → 始终继承平台 | 不选色、不注入第二套主题。业务代码仍要检查 |
+| 平台不能改、旧项目需要兼容 | 更多方式 → 存量项目 | 先排查原有锁色逻辑。已有入口保持原样，迁移时只留一个入口 |
 
-### 谁决定安装后用哪一套
+用 `npx wl-ui theme status` 查看当前职责、选择来源、入口实际声明和待验项。用 `npx wl-ui theme list` 查看可选品牌。明确要切换时运行 `npx wl-ui theme use base`，重新构建后在浏览器复验。升级用 `npx wl-ui update`，已绑定的选择会保留。独立审计模式的 Robot_Admin 继续使用自身设计体系。
 
-| 目标 | 在哪里控制 | 如何确认 |
-| --- | --- | --- |
-| 公司集群统一使用华新 | 主应用一次调用 `installPlatformTheme({ allowedThemes: ['walsin'] })`，子应用只继承 | 主应用 CI 运行 `npx wl-ui check --role host --theme walsin --fail-on-error`，业务 CI 用 `--role child` 检查越权写入 |
-| 普通独立应用固定风格 | 首次运行 `npx wl-ui init` 默认华新。选择标准版改用 `npx wl-ui init --theme base` | `npx wl-ui check` 查看声明。页面打开后按下文核对实际值 |
-| 另一个项目集群 | 该集群基座独立指定 `theme: 'base'` 或登记企业 JSON，按需设置可选 ID | 登录、切换和菜单返回后核对 `getPlatformTheme().verify()` |
-| 已有入口或存量皮肤 | `update` 保留项目原选择。改变固定样式时由模板维护者替换原入口，完整重新构建 | `design/tokens/base.css` 属于华新兼容，`theme/base.css` 属于标准版 |
+### 为新集群定制风格
 
-在浏览器控制台执行 `getComputedStyle(document.body).getPropertyValue('--wl-theme-id').trim()` 查看当前页面主题 ID。局部主题将 `document.body` 换成该容器。空值代表未读到标记。主题 ID 不能证明控件未被其他样式覆盖。
+**先看实拍，选一套就能交回。** [Excel 选型单](assets/theme-forms/base.xlsx) 和 [Word 选型单](assets/theme-forms/base.docx) 任选一份。标准版留白更宽，华新版同屏能看更多数据。新集群的选型单预选标准版，**现有项目和首次默认装载仍是华新**。
 
-**升级 1.24.0 请留意**　以前依赖 `installDesignSystem()` 省略主题时的标准样式，升级前请显式写成 `installDesignSystem({ theme: 'base' })`。已明确的静态入口与主题 ID 保持原含义。
+例如选择华新版，把「品牌主色」填为「松石绿」，把「列表行高」填为 40。其余留空，自动保留华新的输入框、分页等设计。首页只有 8 项可选调整，更细的设置和技术附录放在后面。
 
-### 企业集群怎么接
+实施人员在**主题维护目录**导出、收回并验收。
 
-**平台管选择，组件库管实现，业务页面也要过检查。** 只安装 npm 包不会改写基座、登录逻辑或项目中已有的样式。1.25.0 增加职责检查和平台接口。已用 1.24.0 的项目仍可沿用两套内置主题。
+```sh
+npx wl-ui theme export
+npx wl-ui theme import wl-ui-forms/base.xlsx --id walsin-green
+npx wl-ui theme preview walsin-green
+```
 
-| 场景 | 模板职责 `wlSkills.ui.themeRole` | 验收动作 |
-| --- | --- | --- |
-| 主应用可改 | `host` | 装载一次，登录和设置页复用同一个实例。排查旧配色写入 |
-| 私有组件库 | `library` | 尺寸、颜色等引用令牌，库本身不安装全局主题 |
-| 同一文档内的系统管理和业务模块 | `child` | 继承样式，检查违规变量、脚本改色、重复装载 |
-| 新模板独立启动，线上作为联邦模块 | `standalone` | 独立入口装载，联邦入口继承，分别检查 |
-| 平台暂时不能改，旧项目要统一外观 | `legacy` | 每个实际运行入口核对兼容令牌、预设及运行时 |
-| 共享宿主上仅当前模块需要换肤 | `scoped` | 绑定已挂载容器，弹层留在容器，卸载释放 |
+Word 可以直接替换上面的 Excel 文件。导入产生独立的差异 JSON，不会自动换肤。私有资产由企业平台管理。可公开的品牌由包维护者单独审定、随包交付，其他集群无需调整。业务项目不必保留填写表或其他客户的资料。
 
-由模板维护者一次绑定职责。技术预设 `profile` 继续控制组件规则，不必为每个应用复制品牌配置。想先评估现状，直接运行 `npx wl-ui check --role child --output json`。确认接入后，在受保护的 CI 中明确传入约定职责，例如 `npx wl-ui check --role child --fail-on-error`，有 Vue 页面的项目另跑 `npx wl-ui scan --target src --fail-on-error`。
-
-**切换是否要发版**　动态入口直接切换 `base` 和 `walsin`。私有品牌 JSON 可从已授权的平台服务按需读取，先校验登记，再切换。两种操作都无需重新发布 UI 包。首次替换旧入口、调整组件库源码或切换固定 CSS，需要构建部署相应工程。新令牌类型或渲染规则仍由包维护者发版。
-
-[按角色接入、企业 JSON 示例、登录恢复、冲突处理和上线验收](docs/enterprise-themes.md) · [设计体系、预览和样式迁移](docs/design-system.md)
+[填写、导入、预览和分发](docs/theme-forms.md) · [按职责接入与排错](docs/enterprise-themes.md) · [设计体系与页面实拍](docs/design-system.md)
 
 ### 从整页到控件，先确定哪些可以变
 
@@ -76,44 +69,23 @@
 
 ### 主题对比示例
 
-![采购订单，默认华新原生主题](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-walsin.png)
+以下是用模拟数据验证控件的列表页。华新默认蓝色，企业试色只影响对应草稿。示例布局不作为业务项目模板。
+
+![采购订单，默认华新原生主题](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-walsin.png)
 
 | 标准 · 基座原生装载 | 华新 · 子应用兼容 |
 | --- | --- |
-| [![标准原生](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-base.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-base.png) | [![华新兼容](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-legacy.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-legacy.png) |
+| [![标准原生](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-base.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-base.png) | [![华新兼容](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-legacy.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.26.0/docs/images/theme-legacy.png) |
 
 以上为 Vue 与 Element Plus 浏览器实拍，使用合成采购订单。[查看大图、验收尺寸、企业定制示例和迁移步骤](docs/design-system.md)。源码仓执行 `npm run preview:themes` 后打开 `/theme.html`，可切换风格、查询、翻页或打开详情。访问 `/parallel.html` 可同时操作两个 Vue 项目，核对独立换肤、分组表头、固定选择列和弹层。
 
 **定制企业风格**　设计维护者在包源码中运行 `npm run theme:preview -- /path/to/brand.json`，只提交与标准主题不同的值。命令会生成可离线操作的 Vue 页面和差异清单，供确认效果，业务工程不落草稿。
 
-### 普通独立应用快速开始
+### 存量项目和自动化
 
-```sh
-pnpm add @agile-team/wl-skills-ui
-pnpm exec wl-ui init --skills-only
-```
+脚本可直接用 `npx wl-ui init --role host` 或 `npx wl-ui init --role library`。只接入助手与检查时用 `npx wl-ui init --skills-only`。已有手写入口先核对，避免原生、兼容两套样式叠加。使用 `npx wl-ui check --fail-on-error` 核对职责，业务代码另跑 `npx wl-ui scan --target src --fail-on-error`。静态通过后再验登录、菜单返回和弹层。
 
-只需要固定主题时，在组件库样式之后引入一份 CSS。平台已有入口的子应用跳过此步。
-
-```ts
-import '@agile-team/wl-skills-ui/theme/walsin.css'
-```
-
-独立应用只切内置品牌时，使用下面的入口替代上面的固定 CSS。对接登录和系统设置的企业基座使用 [installPlatformTheme](docs/enterprise-themes.md)。
-
-```ts
-import { installDesignSystem } from '@agile-team/wl-skills-ui/theme'
-
-const theme = installDesignSystem() // 默认华新
-// 需要标准主题时执行 theme.setTheme('base')
-// 基座卸载时执行 theme.dispose()
-```
-
-单独安装依赖不会改页面。普通新工程运行 `wl-ui init` 会尝试在根 `index.html` 加载华新原生样式。只有 AG Grid 时也使用原生样式，不额外启用 JH 兼容锁。未指定 UI 预设时，JH 平台依赖或 Kit 的 `wl-jh` 标识会选择华新兼容路径。已有主题的项目保留原入口。
-
-基座集中装载时，在业务模板绑定 `child`。未绑定的存量子应用可先用 `--skills-only` 避免重复注入，并在 CI 中传入 `--role child`。基座要使用华新原生主题，可引入 `@agile-team/wl-skills-ui/theme/walsin.css` 或使用 `installDesignSystem({ theme: 'walsin' })`，两种方式选一。接入后在基座运行 `pnpm exec wl-ui check --project . --fail-on-error`，再验证登录、菜单返回及弹窗。
-
-> **升级注意**　历史路径 `design/tokens/base.css` 保留华新视觉。新增的 `theme/base.css` 是标准主题。已有项目无需改名，也不要同时加载两个入口。
+> 1.24.0 的无参装载器若要保持标准外观，显式指定 `theme: 'base'`。历史路径 `design/tokens/base.css` 保留华新视觉，`theme/base.css` 是标准版。
 
 ## 解决什么问题
 

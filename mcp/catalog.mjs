@@ -46,8 +46,8 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        theme: { type: "string", enum: require("../dist/theme-ids.json"), description: "核对入口声明的初始主题，不替代登录后验收。" },
-        role: { type: "string", enum: THEME_ROLES, description: "基座、库、继承方、独立、兼容或局部装载。优先采用项目绑定。" },
+        theme: { type: "string", pattern: "^[a-z][a-z0-9-]{0,47}$", description: "核对入口声明的初始主题，不替代登录后验收。" },
+        role: { type: "string", enum: THEME_ROLES, description: "自动、基座、库、继承方、独立、兼容或局部装载。优先采用项目绑定。" },
         entry: { ...text, description: "自定义主入口文件" },
         remoteEntry: { ...text, description: "自定义联邦入口文件" },
         project: {

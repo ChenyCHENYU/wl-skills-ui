@@ -1,6 +1,6 @@
 {
   "name": "@agile-team/wl-skills-ui",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "description": "面向 Vue 管理端的设计体系，一套令牌支持基座原生装载与历史项目兼容，提供技能、MCP、视觉检查和修复验证",
   "type": "module",
   "main": "./es/index.js",
@@ -61,7 +61,8 @@
     "./theme/base.css": "./dist/themes/base.css",
     "./theme/walsin.css": "./dist/themes/walsin.css",
     "./theme/base.json": "./dist/themes/base.json",
-    "./theme/walsin.json": "./dist/themes/walsin.json"
+    "./theme/walsin.json": "./dist/themes/walsin.json",
+    "./brands/*.json": "./wl-ui-themes/*.json"
   },
   "bin": {
     "wl-ui": "bin/wl-ui.js",
@@ -97,12 +98,17 @@
     "support:check": "node bin/shared-support-check.cjs",
     "compatibility:check": "node scripts/compatibility-check.cjs",
     "support:pack-check": "node scripts/pack-integrity-check.cjs",
-    "check:tokens": "node scripts/generate-themes.mjs --check",
+    "check:tokens": "node scripts/generate-themes.mjs --check && node scripts/check-theme-delivery.mjs",
     "preview:themes": "vite --config tests/visual/vite.config.ts",
-    "theme:preview": "node scripts/generate-themes.mjs --preview"
+    "theme:preview": "node scripts/generate-themes.mjs --preview",
+    "theme:approve": "node scripts/approve-theme.mjs"
   },
   "files": [
-    "assets/",
+    "assets/wl-ui-logo-dark.svg",
+    "assets/wl-ui-logo.svg",
+    "assets/theme-forms/base.docx",
+    "assets/theme-forms/base.xlsx",
+    "assets/theme-forms/preview.html",
     "dist/*.scss",
     "dist/tokens.css",
     "dist/theme-ids.json",
@@ -203,8 +209,10 @@
     ]
   },
   "dependencies": {
+    "@babel/parser": "7.29.9",
     "ajv": "8.20.0",
-    "@babel/parser": "7.29.9"
+    "saxes": "6.0.0",
+    "yauzl": "3.4.0"
   },
   "repository": {
     "type": "git",

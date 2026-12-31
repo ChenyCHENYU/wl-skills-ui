@@ -3,6 +3,11 @@ export const themes = [
   "base",
   "walsin"
 ] as const;
+export const defaultTheme = "walsin" as const;
+export const primary = {
+  "base": "#3157d5",
+  "walsin": "#002a8f"
+} as const;
 export const css = `:root[data-wl-theme-host], :root[data-wl-theme-host] body, [data-wl-theme-scope] {
   --wl-font-family-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", Arial, sans-serif;
   --wl-color-info: #909399;
@@ -229,6 +234,7 @@ export const css = `:root[data-wl-theme-host], :root[data-wl-theme-host] body, [
   --el-color-primary-rgb: var(--wl-color-primary-rgb);
 }
 :root[data-wl-theme-host][data-wl-theme="base"], :root[data-wl-theme-host][data-wl-theme="base"] body, [data-wl-theme-scope="base"] {
+  --wl-theme-id: base;
   --wl-color-danger: #c23849;
   --wl-color-error: #c23849;
   --wl-color-danger-light-1: #c84c5b;
@@ -321,6 +327,7 @@ export const css = `:root[data-wl-theme-host], :root[data-wl-theme-host] body, [
   --wl-color-primary-rgb: 49, 87, 213;
 }
 :root[data-wl-theme-host][data-wl-theme="walsin"], :root[data-wl-theme-host][data-wl-theme="walsin"] body, [data-wl-theme-scope="walsin"] {
+  --wl-theme-id: walsin;
   --wl-color-danger: #bb2d3f;
   --wl-color-error: #bb2d3f;
   --wl-color-danger-light-1: #c34253;
@@ -477,5 +484,13 @@ export const css = `:root[data-wl-theme-host], :root[data-wl-theme-host] body, [
 /* Tooltip 内联宽度比列窄，左右均分剩余空间，保留组件的溢出测量。 */
 :is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table td.el-table__cell:not(.is-left, .is-right, .el-table__expanded-cell) > .cell.el-tooltip {
   margin-inline: auto;
+}
+/* 只桥接默认密度，保留 small、large 和业务内联尺寸。 */
+:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table--default :is(.el-table__header-wrapper, .el-table__fixed-header-wrapper) th {
+  height: var(--wl-table-header-height, 36px);
+  font-size: var(--wl-font-size-body, 14px);
+}
+:is(:root[data-wl-theme-host] body, [data-wl-theme-scope]) .el-table--default .el-table__row {
+  height: var(--wl-table-row-height, 36px);
 }
 `;

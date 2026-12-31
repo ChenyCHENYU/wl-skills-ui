@@ -10,6 +10,8 @@ const read = file => readFileSync(join(root, file), "utf8");
 const load = id => JSON.parse(read(`scripts/design-system/${id}.json`));
 const base = load("base");
 const themes = { base: resolveTheme(base), walsin: resolveTheme(base, load("walsin")) };
+const { defaultTheme } = JSON.parse(read("standards/profiles.json"));
+if (!Object.hasOwn(themes, defaultTheme)) throw new Error("默认主题未登记");
 const opts = process.argv.slice(2);
 if (opts.length && !(opts.length === 1 && opts[0] === "--check") && !(opts.length === 2 && opts[0] === "--preview")) {
   throw new Error("请使用 sync:tokens、check:tokens 或 theme:preview <品牌差异.json>");
@@ -32,22 +34,34 @@ for (const key of Object.keys(themes.base)) {
 }
 
 const mapping = Object.fromEntries(Object.entries(aliases).map(([name, key]) => [name, `var(--wl-${key})`]));
-const components = read("scripts/design-system/element.css") + read("styles/element/_column-center.scss");
+const components = read("scripts/design-system/element.css") + read("styles/element/_column-center.scss") + read("styles/element/_table-density.scss");
 const header = "/* " + generated + " */\n";
 const rootSelector = ":root, :root body";
 const css = (selector, map) => selector + " {\n" + lines(map) + "\n}\n";
-function nativeCss(native) {
-  return header + css(rootSelector, { "--wl-theme-delivery": "static", ...native, ...mapping }) + components;
+function nativeCss(native, id) {
+  return header + css(rootSelector, { "--wl-theme-delivery": "static", "--wl-theme-id": id, ...native, ...mapping }) + components;
 }
 
 // 试色产物始终放在独立临时目录，既不修改已登记主题，也不写入 npm 的发布目录。
 if (opts[0] === "--preview") {
-  const draft = resolveTheme(base, JSON.parse(readFileSync(opts[1], "utf8")));
+  const input = JSON.parse(readFileSync(opts[1], "utf8"));
+  let original = themes.base;
+  let draft;
+  if (input?.schema !== undefined) {
+    // 预览和实际装载使用相同的企业资产解析器，差异只相对于所选基线。
+    const { resolveEnterpriseBrand } = await import("../runtime/enterprise-brand.ts");
+    const brand = resolveEnterpriseBrand(input);
+    original = themes[brand.base];
+    draft = { ...original };
+    for (const [name, value] of Object.entries(brand.variables)) draft[name.slice("--wl-".length)] = value;
+  } else {
+    draft = resolveTheme(base, input);
+  }
   const native = Object.fromEntries(Object.entries(draft).map(([key, value]) => ["--wl-" + key, value]));
-  const diff = Object.entries(draft).filter(([key, value]) => themes.base[key] !== value)
-    .map(([token, value]) => ({ token, base: themes.base[token], value }));
+  const diff = Object.entries(draft).filter(([key, value]) => original[key] !== value)
+    .map(([token, value]) => ({ token, base: original[token], value }));
   const dir = mkdtempSync(join(tmpdir(), "wl-ui-preview-"));
-  writeFileSync(join(dir, "theme.css"), nativeCss(native));
+  writeFileSync(join(dir, "theme.css"), nativeCss(native, input?.schema === 1 ? input.id : "preview"));
   writeFileSync(join(dir, "changes.json"), json(diff) + "\n");
   const { buildPreview } = await import("./design-system/preview.mjs");
   await buildPreview(root, dir);
@@ -59,7 +73,7 @@ const variants = {};
 for (const [id, tokens] of Object.entries(themes)) {
   const vars = variables(tokens);
   const native = {};
-  variants[id] = {};
+  variants[id] = { "--wl-theme-id": id };
   for (const [key, value] of Object.entries(tokens)) {
     const name = "--wl-" + key;
     native[name] = value;
@@ -71,7 +85,7 @@ for (const [id, tokens] of Object.entries(themes)) {
     vars[name] = tokens[key];
   }
   output.set(`dist/themes/${id}.json`, json(vars) + "\n");
-  output.set(`dist/themes/${id}.css`, nativeCss(native));
+  output.set(`dist/themes/${id}.css`, nativeCss(native, id));
 }
 
 // 仅动态入口携带已登记的切换选项。固定主题仅需一份 CSS。
@@ -86,12 +100,14 @@ const sharedCss = css(`${host}, ${host} body, ${local}`, { ...common, ...mapping
 const scopedCss = components.replaceAll(":root body", `:is(${host} body, ${local})`);
 output.set("runtime/generated/theme-css.ts",
   `// ${generated}\nexport const themes = ${json(Object.keys(themes))} as const;\n` +
+  `export const defaultTheme = ${json(defaultTheme)} as const;\n` +
+  `export const primary = ${json(Object.fromEntries(Object.entries(themes).map(([id, values]) => [id, values["color-primary"]])))} as const;\n` +
   "export const css = `" + sharedCss + dynamic + scopedCss + "`;\n");
 
 // 老项目继续使用原来的变量名、优先级、色阶和内联保护范围。
 const legacy = variables(themes.walsin);
 const locked = {};
-const oldVars = { "--wl-theme-delivery": "legacy" };
+const oldVars = { "--wl-theme-delivery": "legacy", "--wl-theme-id": "walsin" };
 for (const [name, value] of Object.entries(legacy)) {
   const lock = /^--el-(color-(primary|success|warning|danger|error)(-|$)|border-radius-)/.test(name);
   if (lock) locked[name] = value;

@@ -23,6 +23,7 @@ async function assertCenters(page: Page, rows = 8) {
 
 async function assertTheme(page: Page, id: keyof typeof modes, fixed = false) {
   const mode = modes[id];
+  await expect(page.locator("body")).toHaveCSS("--wl-theme-id", id === "legacy" ? "walsin" : id);
   await assertCenters(page, await page.locator(".el-table__row").count() || 8);
   await expect(page.getByRole("button", { name: mode.label, exact: true })).toHaveAttribute("aria-pressed", "true");
   const query = page.getByRole("button", { name: "查询" });
@@ -72,6 +73,7 @@ for (const id of ["base", "walsin", "legacy"] as const) {
     await expect(page.locator(".el-table__row")).toHaveCount(1);
     await expect(page.locator(".el-table").getByText("PO-26091036")).toBeVisible();
     await page.getByRole("button", { name: "重置" }).click();
+    await expect(page.locator(".el-table__row")).toHaveCount(8);
     await page.getByPlaceholder("选择日期").click();
     await page.locator(".el-date-table td.available").getByText("10", { exact: true }).click();
     await page.getByRole("button", { name: "查询" }).click();
@@ -87,6 +89,7 @@ for (const id of ["base", "walsin", "legacy"] as const) {
 
 test("原生切换保留筛选与已选分类，跨兼容入口后可返回默认主题", async ({ page }) => {
   await page.goto("/theme.html");
+  await assertTheme(page, "walsin");
   const nav = page.getByRole("navigation");
   await page.locator(".category").filter({ hasText: "液压泵" }).click();
   const keyword = page.getByPlaceholder("订单号、物料或供应商");
@@ -197,4 +200,53 @@ test("两个独立 Vue 应用同页换肤，分组表头、固定列、选择列
   await expect(purchase.getByRole("dialog")).toBeHidden();
   await primary("#stock").click();
   await expect(stock.getByRole("button", { name: "返回明细" })).toHaveCSS("background-color", modes.base.primary);
+});
+
+test("平台复用、登录竞态、内联冲突、企业资源及子模块原地切换", async ({ page }) => {
+  await page.route("**/platform-test", route => route.fulfill({
+    contentType: "text/html; charset=utf-8", body: `<!doctype html><meta charset="utf-8"><style>
+      html .el-table--default .el-table__header-wrapper th { height:36px }
+      button {background: var(--el-color-primary)}
+    </style><button>设置</button><section><input value="保留筛选">
+      <button>查询</button><div class="el-table--default"><div class="el-table__header-wrapper">
+        <table><thead><tr><th>订单</th></tr></thead></table></div></div></section>`,
+  }));
+  await page.goto("/platform-test");
+  const moduleUrl = "/@fs/" + fileURLToPath(new URL("../../../runtime/theme.ts", import.meta.url));
+  const report = await page.evaluate(async url => {
+    const { installPlatformTheme, getPlatformTheme } = await import(url);
+    const asset = { schema:1, id:"factory", base:"base", tokens:{"color-primary":"#16685a", "table-header-height":"48px"} };
+    const host = installPlatformTheme({ brands:[asset], nonce:"sample" });
+    const button = document.querySelector("section button")!;
+    const snapshot = () => [getComputedStyle(button).backgroundColor, getComputedStyle(document.querySelector("th")!).height];
+    const original = snapshot();
+    const settings = getPlatformTheme();
+    await host.refresh(async () => [{ useFlag:true, content:JSON.stringify({ themeId:"factory" }) }]);
+    const factory = snapshot();
+    const verified = settings.verify().ok && settings.verify().applied === "factory";
+    const late = host.refresh(async () => [{ useFlag:true, themeId:"base" }]);
+    settings.setTheme("walsin");
+    const ignored = !(await late);
+    const selected = snapshot();
+    document.body.style.setProperty("--el-color-primary","#bf4512");
+    const collision = !settings.verify().ok;
+    const scope = document.querySelector("section")!;
+    const local = installPlatformTheme({ scope, theme:"factory", brands:[asset] });
+    const isolated = snapshot();
+    const body = getComputedStyle(document.querySelector("body > button")!).backgroundColor;
+    local.setTheme("base");
+    const switched = snapshot();
+    local.dispose();
+    document.body.style.removeProperty("--el-color-primary");
+    const recovered = host.verify().ok;
+    host.dispose();
+    return { original,factory,verified,ignored,selected,collision,isolated,body,switched,recovered,
+      clean: document.querySelectorAll("style[nonce], [data-wl-theme-asset], [data-wl-theme-host], [data-wl-theme-scope]").length,
+      input:document.querySelector("input")!.value };
+  },moduleUrl);
+  expect(report).toEqual({
+    original:["rgb(0, 42, 143)","44px"],factory:["rgb(22, 104, 90)","48px"],verified:true,
+    ignored:true,selected:["rgb(0, 42, 143)","44px"],collision:true,isolated:["rgb(22, 104, 90)","48px"],
+    body:"rgb(191, 69, 18)",switched:["rgb(49, 87, 213)","44px"],recovered:true,clean:0,input:"保留筛选",
+  });
 });

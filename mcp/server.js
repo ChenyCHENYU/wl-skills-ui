@@ -188,7 +188,13 @@ function runScanner(command, args = {}) {
   }
   const { resolution } = executionContext.getStore();
   if (command === "check") {
-    const checks = checkIntegration(root, resolution);
+    const checks = checkIntegration(root, resolution, args);
+    const theme = checks.find(check => check.theme)?.theme;
+    if (theme && theme.findings.length > 12) {
+      theme.more = theme.findings.length - 12;
+      theme.findings = theme.findings.slice(0, 12);
+      theme.detail = "用相同角色和入口运行 wl-ui check --output json 查看完整结果。";
+    }
     const evidence = scannerEvidence(integrationFacts(checks));
     return {
       code: 0,

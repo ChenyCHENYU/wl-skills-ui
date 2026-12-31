@@ -6,17 +6,17 @@
 
 以下截图使用相同的 Vue 页面、Element Plus 和 34 条合成订单。点击订单可看详情，支持树筛选、日期、状态卡、重置和分页。图片只记录这套样例的效果。
 
-### 新项目默认 · 标准
+### 新项目默认 · 华新
 
-![标准主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-base.png)
+![华新主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-walsin.png)
 
-### 基座统一装载 · 华新
+### 可选主题 · 标准
 
-![华新主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-walsin.png)
+![标准主题的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-base.png)
 
 ### 已有子应用 · 华新兼容
 
-![叠加旧 JH 适配的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-legacy.png)
+![叠加旧 JH 适配的采购订单](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-legacy.png)
 
 | 验收对象 | 标准原生 | 华新原生 | 华新兼容样例 |
 | --- | --- | --- | --- |
@@ -43,16 +43,20 @@
 
 ## 接入时只选一条路径
 
+### 企业基座与业务项目
+
+涉及登录、系统设置、跨应用复用、企业 JSON 和 CI 约束时，先看[企业集群接入与验收](enterprise-themes.md)。以下 `installDesignSystem` 适用于内置主题。对接现有平台时用 `installPlatformTheme` 取代这一入口，不能同时调用。
+
 ### 可控制平台和组件库
 
 先加载组件库自身基础样式，再在基座入口加载一份静态主题。独立应用可充当自己的基座。
 
 ```ts
 import 'element-plus/dist/index.css'
-import '@agile-team/wl-skills-ui/theme/base.css'
+import '@agile-team/wl-skills-ui/theme/walsin.css'
 ```
 
-华新原生使用同目录下的 `walsin.css`。平台已经加载主题时，同一文档内的子应用直接继承。独立 iframe 有自己的文档，需要独立装载。静态方式没有主题 JS、监听器和运行时远程请求。
+标准风格改用同目录下的 `base.css`。平台已经加载主题时，同一文档内的子应用直接继承。独立 iframe 有自己的文档，需要独立装载。静态方式没有主题 JS、监听器和运行时远程请求。
 
 需要产品内切换时，去掉静态主题导入，在同一入口使用动态装载器。
 
@@ -73,7 +77,7 @@ appearance.dispose()
 
 ### 同一个包怎样供多个项目使用
 
-![同一页面中的两个 Vue 应用，左侧标准，右侧华新](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-parallel.png)
+![同一页面中的两个 Vue 应用，左侧标准，右侧华新](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.25.0/docs/images/theme-parallel.png)
 
 1. **独立系统**。每个文档的基座只装载本系统的主题。两个项目可以锁定不同包版本，分别使用标准与华新。颜色、偏好和登录配置不通过共享的 `localStorage` 或单例互相改写。包本身不保存用户偏好。
 2. **同一平台内的多个子应用**。优先由基座装载一次，子应用继承。子应用执行 `init --skills-only` 后，后续 `update` 沿用此选择。单独扫描子应用看不到平台入口时，在基座核验并留存浏览器证据。
@@ -166,7 +170,7 @@ npm run theme:preview -- /path/to/brand.json
 
 命令会返回独立临时目录。直接打开其中的 `index.html`，即可离线试用定制后的同一张采购订单。保留同目录的脚本和样式文件。打开 `changes.json` 对照变更及派生值，用生成的 `theme.css` 在隔离样例中试用。未知键、类型和单位错误、无效引用、循环引用会在生成前报错。预览不会登记主题、改项目或进入 npm 包。
 
-获批后，在包维护仓中登记主题，复用 `scripts/generate-themes.mjs` 的解析与生成流程。固定主题在 `package.json` 的 exports 和 files 显式登记 CSS / JSON。新增的动态主题会进入 JS 产物，专有主题应在私有发行中维护。公开分发的字体、颜色与尺寸在浏览器端可读取。**内部设计原稿、客户专属资产与业务数据不得进入公开仓库或公开构建。**
+运行时企业主题可由平台在审批后通过 `registerBrand` 登记，无需发布 UI 包。若要作为新的随包内置主题，则在包维护仓中登记，复用 `scripts/generate-themes.mjs` 的解析与生成流程。固定主题在 `package.json` 的 exports 和 files 显式登记 CSS / JSON。新增的动态主题会进入 JS 产物，专有主题应在私有发行中维护。公开分发的字体、颜色与尺寸在浏览器端可读取。**内部设计原稿、客户专属资产与业务数据不得进入公开仓库或公开构建。**
 
 ## 如何复验
 

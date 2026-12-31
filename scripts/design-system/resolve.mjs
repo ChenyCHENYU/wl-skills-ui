@@ -1,5 +1,5 @@
 // 主题的维护源只在包仓库。按语义名校验、展开引用，最后才映射至组件库。
-const own = (obj, key) => Object.hasOwn(obj, key);
+const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 function rgb(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error(`色板需要六位十六进制颜色，收到 ${hex}`);
   return hex.slice(1).match(/../g).map(n => parseInt(n, 16));

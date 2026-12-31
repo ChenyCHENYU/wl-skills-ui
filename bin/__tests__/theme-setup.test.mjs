@@ -26,7 +26,7 @@ test("全新工程默认主题一次接入、重复更新和 clean 归属不丢�
   assert.equal(page(), html);
   run("init");
   const first = page();
-  assert.match(first, /dist\/themes\/base\.css/);
+  assert.match(first, /dist\/themes\/walsin\.css/);
   assert.equal(themeDiagnosis(inspectThemeEntries(root)).ok, true);
   run("update");
   assert.equal(page(), first);
@@ -58,7 +58,7 @@ test("继承基座的子应用更新宿主时不追加样式，显式重新初�
   run("update");
   assert.equal(page(), html);
   run("init");
-  assert.match(page(), /dist\/themes\/base\.css/);
+  assert.match(page(), /dist\/themes\/walsin\.css/);
   run("update");
   run("clean");
   assert.equal(page(), html);
@@ -69,16 +69,16 @@ test("未绑定的工程单独调用更新不会意外注入历史主题", t => 
   run("update");
   assert.equal(page(), html);
   run("init");
-  assert.match(page(), /dist\/themes\/base\.css/);
+  assert.match(page(), /dist\/themes\/walsin\.css/);
 });
 
-test("AG Grid 依赖保留检查能力，不据此安装或推荐华新皮肤", t => {
+test("AG Grid 依赖保留检查能力，不据此安装或推荐历史兼容皮肤", t => {
   const { page, run, write } = sample(t);
   write("package.json", JSON.stringify({ dependencies: { "ag-grid-vue3": "^34", "element-plus": "^2" } }));
   const log = run("init");
   assert.match(log, /AG Grid/);
   assert.doesNotMatch(log, /--profile legacy-jh-ag|styles\/presets\/legacy-jh-ag/);
-  assert.match(page(), /dist\/themes\/base\.css/);
+  assert.match(page(), /dist\/themes\/walsin\.css/);
   assert.doesNotMatch(page(), /design\/tokens/);
   const route = JSON.parse(run("route", "检查 AG Grid 选择列", "--target", "src", "--json"));
   assert.equal(route.profile, "legacy-jh-ag");
@@ -87,12 +87,12 @@ test("AG Grid 依赖保留检查能力，不据此安装或推荐华新皮肤", 
   assert.equal(page(), before);
 });
 
-test("原生 Element 通过参数、mode 和项目配置首次接入使用同一标准主题", t => {
+test("原生 Element 通过参数、mode 和项目配置首次接入使用同一华新原生主题", t => {
   for (const args of [["--profile", "native-element"], ["--mode", "native"], []]) {
     const { page, run, write } = sample(t);
     if (!args.length) write("package.json", JSON.stringify({ wlSkills: { ui: { profile: "native-element" } } }));
     run("init", ...args);
-    assert.match(page(), /dist\/themes\/base\.css/);
+    assert.match(page(), /dist\/themes\/walsin\.css/);
     const first = page();
     run("update");
     assert.equal(page(), first);
@@ -127,4 +127,40 @@ test("已使用华新令牌的原生和纯 AG 工程升级不换肤", t => {
     run("init");
     assert.equal(page(), old);
   }
+});
+
+test("企业模板绑定角色后 init 和 update 不会因 JH 依赖注入兼容全局样式", t => {
+  for (const themeRole of ["child", "host", "standalone", "library", "scoped"]) {
+    const {run,write,page,html} = sample(t);
+    write("package.json", JSON.stringify({name:"fixture",wlSkills:{ui:{themeRole}},dependencies:{"@jhlc/common-core":"3.1.0"}}));
+    assert.match(run("init"), /主题职责/);
+    run("update");
+    assert.equal(page(),html);
+  }
+});
+
+test("标准版显式选用，更新与重新初始化不换肤，CI 预期不一致时返回失败", t => {
+  const { run, page } = sample(t);
+  run("init", "--theme", "base");
+  assert.match(page(), /dist\/themes\/base\.css/);
+  const before = page();
+  run("update");
+  run("init");
+  assert.equal(page(), before);
+  const check = theme => JSON.parse(run("check", "--theme", theme, "--output", "json")).checks[0];
+  assert.equal(check("base").theme.initial, "base");
+  assert.equal(check("base").status, "passed");
+  assert.equal(check("walsin").status, "failed");
+  assert.throws(() => run("check", "--theme", "walsin", "--fail-on-error"));
+});
+
+test("依赖 JH 时更新不补写旧皮肤，间接引入的主题保留",t => {
+  const jh = sample(t);
+  jh.write("package.json", JSON.stringify({dependencies:{"@jhlc/common-core":"3"}}));
+  jh.run("update");
+  assert.equal(jh.page(),jh.html);
+  const indirect = sample(t, 'import "./appearance";');
+  indirect.write("src/appearance.ts",'import "@agile-team/wl-skills-ui/theme/base.css";');
+  indirect.run("init");
+  assert.equal(indirect.page(),indirect.html);
 });

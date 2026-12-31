@@ -2,12 +2,13 @@ import { createApp, ref } from "vue";
 import ElementPlus from "element-plus";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import "element-plus/dist/index.css";
+import { defaultTheme } from "../../runtime/generated/theme-css";
 import ThemePreview from "./src/ThemePreview.vue";
 
 async function mountPreview() {
   const options = new URLSearchParams(location.search);
   const choice = options.get("theme");
-  const current = ref<"base" | "walsin" | "legacy">(choice === "legacy" || choice === "walsin" ? choice : "base");
+  const current = ref<"base" | "walsin" | "legacy">(choice === "legacy" || choice === "walsin" || choice === "base" ? choice : defaultTheme);
   const system = current.value === "legacy" || options.has("static") ? null : await loadNative(current.value);
   if (current.value === "legacy") {
     await import("../../styles/presets/legacy-jh-element.scss");

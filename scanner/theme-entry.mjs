@@ -6,7 +6,8 @@ import { stylesheetImports } from "./style-dependencies.mjs";
 
 const require = createRequire(import.meta.url);
 const PACKAGE = "@agile-team/wl-skills-ui";
-const THEMES = require("../dist/theme-ids.json");
+export const THEMES = require("../dist/theme-ids.json");
+export const { defaultTheme } = require("../standards/profiles.json");
 export const OLD_PACKAGE = "@agile-team/wk-skills-ui";
 const STYLE_ENTRIES = [
   "src/assets/style/main.scss", "src/assets/style/index.scss", "src/assets/styles/index.scss",
@@ -14,7 +15,7 @@ const STYLE_ENTRIES = [
 ];
 const MAIN_ENTRIES = ["src/main.ts", "src/main.js", "src/main-core.ts", "src/main-core.js", "src/main.mts", "src/main.mjs"];
 
-function* linkImports(html) {
+export function* linkImports(html) {
   const markup = html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
   for (const [tag] of markup.matchAll(/<[a-z][\w-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi)) {
     if (!/^<link(?=[\s/>])/i.test(tag)) continue;
@@ -30,7 +31,9 @@ function topLevelCalls(statement) {
   const node = statement.declaration || statement;
   const values = node.type === "VariableDeclaration" ? node.declarations.map(d => d.init)
     : [node.type === "ExpressionStatement" ? node.expression : node];
-  return values.filter(expr => expr?.type === "CallExpression");
+  return values.map(expr => expr?.type === "AssignmentExpression" && expr.operator === "=" ? expr.right : expr)
+    .map(expr => expr?.type === "AwaitExpression" ? expr.argument : expr)
+    .filter(expr => expr?.type === "CallExpression");
 }
 
 function option(arg, name, fallback) {
@@ -59,56 +62,119 @@ function entryCalls(body, declarations) {
     const binding = names.get(fn.name ?? fn.object?.name);
     if (!binding) continue;
     const name = binding.namespace && !fn.computed ? fn.property?.name : fn.name && binding.name;
-    calls.push({ source: binding.source, name, arg: call.arguments[0] });
+    calls.push({ source: binding.source, name, arg: call.arguments[0], line: call.loc.start.line });
   }
   return calls;
 }
 
-function inspectScript(source, entry, report, styles) {
+function invalidScope(value) {
+  return value?.type === "NullLiteral" || value?.name === "undefined" ||
+    (value?.object?.name === "document" && ["body", "documentElement"].includes(value.property?.name));
+}
+
+function loader(call, entry) {
+  const { arg, name, line } = call;
+  const properties = new Map(arg?.type === "ObjectExpression" ? arg.properties.filter(p =>
+    p.type === "ObjectProperty" && !p.computed).map(p => [p.key.name ?? p.key.value, p.value]) : []);
+  const scoped = properties.has("scope") && !invalidScope(properties.get("scope"));
+  const local = properties.has("scope") || properties.has("document");
+  // 外部品牌由平台校验。检查器不能据此读取任意文件名或套用内置色板。
+  const external = name === "installPlatformTheme" && properties.has("brands");
+  return { entry, line, theme: external ? null : option(arg, "theme", defaultTheme),
+    kind: local ? "local" : "loader", scoped, installer: name };
+}
+
+function calledStatements(body, calledDefault) {
+  if (!calledDefault) return body;
+  const exported = body.find(node => node.type === "ExportDefaultDeclaration")?.declaration;
+  return exported?.body?.type === "BlockStatement" && !exported.params?.length
+    ? body.concat(exported.body.body) : body;
+}
+
+// 组件可能从未挂载。回调只提供待核验的位置，不把它计为已执行的主题入口。
+function deferredScope(body, imports, entry) {
+  const hooks = new Set(["onMounted"]);
+  for (const node of imports.filter(n => n.source.value === "vue")) {
+    for (const spec of node.specifiers) if (spec.imported?.name === "onMounted") hooks.add(spec.local.name);
+  }
+  for (const call of body.flatMap(topLevelCalls)) {
+    if (!hooks.has(call.callee.name)) continue;
+    const fn = call.arguments[0]?.body;
+    if (!fn) continue;
+    const statements = fn.type === "BlockStatement" ? fn.body : [{ type: "ExpressionStatement", expression: fn }];
+    for (const candidate of entryCalls(statements, imports)) {
+      if (candidate.source === PACKAGE + "/theme" && ["installDesignSystem", "installPlatformTheme"].includes(candidate.name)
+        && loader(candidate, entry).scoped) return { entry, line: candidate.line };
+    }
+  }
+}
+
+function inspectCalls(body, imports, entry, report, setup) {
+  const count = report.native.length;
+  const installer = PACKAGE + "/theme";
+  for (const call of entryCalls(body, imports)) {
+    const { source: path, name, arg } = call;
+    if (path === installer && ["installDesignSystem", "installPlatformTheme"].includes(name)) {
+      const loaded = loader(call, entry);
+      if (setup) report.uncertain = entry;
+      if (setup && loaded.scoped) report.deferredScope = loaded;
+      else report.native.push(loaded);
+    }
+    if (["installBrandThemeLock", "installCommonPreset", "installUiRuntimeProfile"].includes(name) ||
+        (name === "installUiRuntimeGuards" && option(arg, "themeLock", true) !== false)) {
+      report.lock = entry;
+      report.lockLine = call.line;
+    }
+  }
+  if (imports.some(node => node.source.value === installer &&
+    node.specifiers.some(spec => spec.importKind !== "type" && spec.imported?.name !== "getPlatformTheme"))) {
+    report.deferredScope ||= deferredScope(body, imports, entry);
+    if (report.native.length === count || report.deferredScope) report.uncertain = entry;
+  }
+}
+
+export function inspectScript(source, entry, report, styles, { lang = entry.split(".").at(-1), lineOffset = 0, calledDefault, setup } = {}) {
   let body;
   try {
-    body = require("@babel/parser").parse(source, { sourceType: "unambiguous", plugins: entry.endsWith("ts") ? ["typescript"] : [] }).program.body;
+    const plugins = [/^(?:[cm]?ts|tsx)$/.test(lang) && "typescript", /^(?:jsx|tsx)$/.test(lang) && "jsx"].filter(Boolean);
+    body = require("@babel/parser").parse(source, {
+      sourceType: "unambiguous", plugins, startLine: lineOffset + 1, createImportExpressions: true,
+    }).program.body;
   } catch {
     if (source.includes(PACKAGE + "/theme")) report.uncertain = entry;
     return;
   }
   const imports = body.filter(node => node.type === "ImportDeclaration" && node.importKind !== "type" &&
     (!node.specifiers.length || node.specifiers.some(spec => spec.importKind !== "type")));
-  for (const { source: { value: specifier } } of imports) {
-    report.imports.push({ entry, specifier });
-    if (specifier === PACKAGE + "/runtime/auto" || specifier.startsWith(PACKAGE + "/runtime/profiles/")) report.lock = entry;
-    if (/^(?:\.|@)\/.+\.(?:css|scss)$/.test(specifier)) styles.add(relative("/", resolve("/src", specifier.replace(/^@\//, ""))));
-    else if (specifier.startsWith("@agile-team/")) recordStyle(specifier, entry, report);
-  }
-  const count = report.native.length;
-  const installer = PACKAGE + "/theme";
-  for (const { source: path, name, arg } of entryCalls(body, imports)) {
-    if (path === installer && name === "installDesignSystem") {
-      // scope/document 指定的局部目标可并行。只能在浏览器确认容器是否为同一节点。
-      const local = arg?.type === "ObjectExpression" && arg.properties.some(p =>
-        p.type === "ObjectProperty" && !p.computed && ["scope", "document"].includes(p.key.name ?? p.key.value));
-      report.native.push({ entry, theme: option(arg, "theme", "base"), kind: local ? "local" : "loader" });
+  for (const { source: { value: specifier }, loc } of imports) {
+    report.imports.push({ entry, specifier, line: loc.start.line });
+    if (specifier === PACKAGE + "/runtime/auto" || specifier.startsWith(PACKAGE + "/runtime/profiles/")) {
+      report.lock = entry;
+      report.lockLine = loc.start.line;
     }
-    if (["installBrandThemeLock", "installCommonPreset", "installUiRuntimeProfile"].includes(name) ||
-        (name === "installUiRuntimeGuards" && option(arg, "themeLock", true) !== false)) report.lock = entry;
+    if (/^(?:\.|@)\/.+\.(?:css|scss)$/.test(specifier)) styles?.add(relative("/", resolve("/src", specifier.replace(/^@\//, ""))));
+    else if (specifier.startsWith("@agile-team/")) recordStyle(specifier, entry, report, loc.start.line);
   }
-  if (report.native.length === count && imports.some(node => node.source.value === installer)) report.uncertain = entry;
+  inspectCalls(calledStatements(body, calledDefault), imports, entry, report, setup);
+  return body;
 }
 
-function recordStyle(specifier, entry, report) {
+export function recordStyle(specifier, entry, report, line = 1) {
   const path = specifier.replace(/^~/, "").replace(/\.scss$/, "").replace(/^(.*wl-skills-ui\/(?:styles|styles\/tokens|dist))\/index$/, "$1");
-  if (path.includes(OLD_PACKAGE + "/")) {
+  if (path === OLD_PACKAGE || path.includes(OLD_PACKAGE + "/")) {
     report.previousPackage = entry;
+    report.previousLine = line;
     return;
   }
   const theme = path.match(/(?:^|\/)@agile-team\/wl-skills-ui\/(?:dist\/themes|theme)\/([^/]+)\.css$/);
   if (theme) {
-    report.native.push({ entry, theme: theme[1], kind: "css" });
+    report.native.push({ entry, line, theme: theme[1], kind: "css" });
     return;
   }
   if (/(?:^|\/)(?:css-var-compile|tokens)\.css$/i.test(path) ||
       /(?:^|\/)wl-skills-ui\/design\/tokens\/(?:index|base)\.css$/i.test(path) ||
       /^@agile-team\/wl-skills-ui\/(?:design\/tokens|dist|styles(?:\/tokens|\/presets\/[\w-]+)?)$/.test(path)) {
+    if (!report.legacy) report.legacyLine = line;
     report.legacy ||= entry;
   }
   if (path === PACKAGE || path.startsWith(PACKAGE + "/styles") || /(?:^|\/)shared\/index$/.test(path) ||
@@ -181,6 +247,6 @@ export function themeDiagnosis({ native, lock, legacy, uncertain, previousPackag
     return review(`${active.entry} 声明独立容器或文档。请验证各项目主题及弹层归属，不按单一品牌替换颜色`);
   }
   if (active.theme === null || uncertain) return review(`${active.entry} 的主题无法静态确定`);
-  const kind = active.kind === "css" ? "静态样式" : "installDesignSystem 调用";
+  const kind = active.kind === "css" ? "静态样式" : `${active.installer} 调用`;
   return { ok: true, severity: "info", description: `${active.entry} 已声明原生主题 ${active.theme}（${kind}）`, suggestion: "" };
 }

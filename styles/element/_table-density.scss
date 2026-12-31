@@ -1,0 +1,8 @@
+/* 只桥接默认密度，保留 small、large 和业务内联尺寸。 */
+:root body .el-table--default :is(.el-table__header-wrapper, .el-table__fixed-header-wrapper) th {
+  height: var(--wl-table-header-height, 36px);
+  font-size: var(--wl-font-size-body, 14px);
+}
+:root body .el-table--default .el-table__row {
+  height: var(--wl-table-row-height, 36px);
+}

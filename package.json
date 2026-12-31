@@ -1,6 +1,6 @@
 {
   "name": "@agile-team/wl-skills-ui",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "description": "面向 Vue 管理端的设计体系，一套令牌支持基座原生装载与历史项目兼容，提供技能、MCP、视觉检查和修复验证",
   "type": "module",
   "main": "./es/index.js",

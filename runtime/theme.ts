@@ -1,4 +1,7 @@
-import { css, themes } from "./generated/theme-css.ts";
+import { createPlatformTheme, type PlatformThemeOptions } from "./platform-theme.ts";
+export { getPlatformTheme, type PlatformTheme, type PlatformThemeOptions } from "./platform-theme.ts";
+export { resolveEnterpriseBrand } from "./enterprise-brand.ts";
+import { css, defaultTheme, themes } from "./generated/theme-css.ts";
 import { claimTheme, themeDelivery } from "./theme-owner.ts";
 
 export type DesignTheme = (typeof themes)[number];
@@ -77,7 +80,7 @@ function context(options: DesignSystemOptions) {
 }
 
 export function installDesignSystem(options: DesignSystemOptions = {}) {
-  let current = options.theme ?? "base";
+  let current = options.theme ?? defaultTheme;
   validate(current);
   const { doc, scope, target, attr, marker } = context(options);
   const previous = target?.getAttribute(attr);
@@ -113,4 +116,8 @@ export function installDesignSystem(options: DesignSystemOptions = {}) {
       release?.();
     },
   };
+}
+
+export function installPlatformTheme(options: PlatformThemeOptions = {}) {
+  return createPlatformTheme(options, installDesignSystem);
 }

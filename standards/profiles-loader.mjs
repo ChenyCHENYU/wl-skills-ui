@@ -40,6 +40,24 @@ export function supportsSkill(profile, id) {
   return Boolean(profile.adapters?.includes(vendorAdapters.get(id)));
 }
 
+export const THEME_ROLES = Object.freeze(["host", "library", "child", "standalone", "legacy", "scoped"]);
+function assertThemeRole(role) {
+  if (!THEME_ROLES.includes(role)) throw new Error("主题角色无效，请选择 " + THEME_ROLES.join("、"));
+  return role;
+}
+
+export function resolveThemeRole(root, requested) {
+  const pkg = readJson(join(root, "package.json")) || {};
+  const settings = Object.hasOwn(pkg, "wlSkills") ? pkg.wlSkills : readJson(join(root, ".wl-skills/config.json"));
+  const bound = settings?.ui?.themeRole;
+  if (bound !== undefined) assertThemeRole(bound);
+  if (requested !== undefined && bound && requested !== bound) {
+    throw new Error("检查角色与 wlSkills.ui.themeRole 不一致，不能改变项目的主题职责。");
+  }
+  if (requested !== undefined) return assertThemeRole(requested);
+  return bound || (["@jhlc/jh-ui", "@jhlc/common-core"].includes(pkg.name) ? "library" : undefined);
+}
+
 function projectBinding(root, pkg) {
   const fallback = join(root, ".wl-skills/config.json");
   const direct = Object.hasOwn(pkg, "wlSkills");
@@ -50,8 +68,12 @@ function projectBinding(root, pkg) {
   const ui = configured?.ui;
   if (ui === undefined) return { kit: configured?.kit?.profile };
   if (!ui || Array.isArray(ui) || typeof ui !== "object") throw new Error("wlSkills.ui 必须是对象");
-  const invalid = Object.keys(ui).filter(key => key !== "profile");
+  const invalid = Object.keys(ui).filter(key => key !== "profile" && key !== "themeRole");
   if (invalid.length) throw new Error("不支持的 wlSkills.ui 配置项 " + invalid.join("、") + "，请用 wl-ui profiles 核对可选预设");
+  if (ui.themeRole !== undefined) {
+    assertThemeRole(ui.themeRole);
+    if (ui.profile === undefined) return { kit: configured?.kit?.profile };
+  }
   const selected = getProfile(ui.profile);
   if (!selected) throw new Error("wlSkills.ui.profile 未声明或无效，请用 wl-ui profiles 核对可选预设");
   return { ui: selected };

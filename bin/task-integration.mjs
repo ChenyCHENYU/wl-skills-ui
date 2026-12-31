@@ -133,7 +133,7 @@ export function taskOptions(projectRoot, extra = {}) {
       return JSON.stringify([group, record.summary?.profile, targets]);
     },
     ruleFiles: projectEvidencePaths(actualRoot, ["standards/rules.json", "standards/profiles.json", "bin/task-triggers.json",
-      "bin/task-integration.mjs", "bin/browser.mjs", "bin/browser-layout.mjs", "scanner/index.mjs", "scanner/fix.mjs", "scanner/engine.mjs", "scanner/sfc-parser.mjs", "scanner/style-dependencies.mjs", "scanner/rules", "scanner/theme-entry.mjs", "scanner/theme-colors.mjs", "dist/theme-ids.json", "dist/themes"].map(file => join(root, file))),
+      "bin/task-integration.mjs", "bin/browser.mjs", "bin/browser-layout.mjs", "scanner/index.mjs", "scanner/fix.mjs", "scanner/engine.mjs", "scanner/sfc-parser.mjs", "scanner/style-dependencies.mjs", "scanner/rules", "scanner/theme-entry.mjs", "scanner/theme-policy.mjs", "scanner/theme-ownership.mjs", "scanner/integration.mjs", "scanner/theme-colors.mjs", "dist/theme-ids.json", "dist/themes"].map(file => join(root, file))),
     configFiles: projectEvidencePaths(actualRoot, ["package.json", ".wl-skills/config.json", ".wl-ui-profile.json", ".wl-skills/state/ui/manifest.json", ".wl-skills-ui-manifest.json", ".wl-exempt.json"].map((rel) => join(actualRoot, rel)).concat(themeEvidencePaths(actualRoot))),
     scopeFileRelevant(file, plan) {
       if (plan.targets.some(target => resolve(actualRoot, target) === resolve(actualRoot, file))) return true;
@@ -296,7 +296,7 @@ export function decideTask(input) {
   if (decision.action?.checksAllowed && decision.applicable && ["matched", "baseline"].includes(decision.status)) {
     // 入口由 check / wl_ui_check 取证。普通颜色或字体任务只要求源文件扫描。
     const themeEntry = decision.selectedSkills.includes("runtime/design-tokens") &&
-      /installDesignSystem|基座换肤|多品牌并行|容器换肤|主题(?:隔离|装载|锁|入口|接入|冲突)|(?:原生|默认|品牌)主题|切换.{0,8}设计体系/i.test(active);
+      /installDesignSystem|installPlatformTheme|企业主题|平台换肤|联邦主题|业务越权改色|组件库令牌|基座换肤|多品牌并行|容器换肤|主题(?:隔离|装载|锁|入口|接入|冲突)|(?:原生|默认|品牌)主题|切换.{0,8}设计体系/i.test(active);
     decision.requiredChecks = [...new Set([...decision.requiredChecks, ...(themeEntry ? ["I001"] : []), ...submissionChecks(active)])];
   }
   return decision;

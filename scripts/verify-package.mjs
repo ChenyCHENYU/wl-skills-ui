@@ -71,7 +71,19 @@ function verifyRules() {
 
 function verifyPublishAllowlist() {
   if (pkg.files?.includes("scanner")) errors.push("发布白名单不得打包 scanner/__tests__；应只包含 scanner/*.mjs 与 scanner/rules");
-  if (pkg.files?.includes("scripts")) errors.push("维护期 scripts 不应进入运行时 npm 包");
+  if (pkg.files?.some(entry => /^(?:scripts|docs\/images)(?:\/|$)|^docs\/?$|\.xlsx$/i.test(entry))) {
+    errors.push("维护脚本、样例截图与验收表不应进入运行时 npm 包");
+  }
+  for (const name of ["base", "walsin", "legacy", "parallel"]) requireFile(`docs/images/theme-${name}.png`);
+  const themes = JSON.parse(readFileSync(join(root, "dist/theme-ids.json"), "utf8"));
+  for (const id of themes) {
+    for (const ext of ["css", "json"]) {
+      const file = `dist/themes/${id}.${ext}`;
+      if (!pkg.files.includes(file) || pkg.exports[`./theme/${id}.${ext}`] !== "./" + file) {
+        errors.push(`已登记的主题缺少对应导出或发布文件 ${file}`);
+      }
+    }
+  }
 }
 
 function verifyViteDefineCompatibility() {
@@ -133,7 +145,7 @@ function verifyCustomerTheme() {
   const tokenFiles = [
     "design/tokens/base.css",
     "styles/tokens/index.scss",
-    "styles/presets/security.scss",
+
     "dist/tokens.css",
   ];
   for (const relPath of tokenFiles) {
@@ -166,12 +178,15 @@ function verifyCustomerTheme() {
     'style.setProperty(name, value, "important")',
     "subscribeDocumentMutations",
     "uninstallBrandThemeLock",
-    '"--el-border-radius-base": "6px"',
+    'from "./generated/brand.ts"',
   ]) {
     if (!themeLock.includes(required)) {
       errors.push(`runtime/theme-lock.ts: 动态主题锁缺少 ${required}`);
     }
   }
+
+  if (!readFileSync(join(root, "styles/presets/security.scss"), "utf8").includes("@forward '../tokens/index'"))
+    errors.push("安防预设缺少统一令牌入口");
 
   const activeThemeFiles = [
     ...collectFiles(join(root, "design"), [".css", ".md"]),
@@ -293,6 +308,14 @@ if (errors.length > 0) {
 }
 
 const runtime = await import("../es/index.js");
+const theme = await import("@agile-team/wl-skills-ui/theme");
+if (typeof theme.installDesignSystem !== "function") errors.push("缺少主题装载器 installDesignSystem");
+for (const brand of ["base", "walsin"]) {
+  const entry = "@agile-team/wl-skills-ui/theme/" + brand;
+  const css = readFileSync(fileURLToPath(import.meta.resolve(entry + ".css")), "utf8");
+  const tokens = JSON.parse(readFileSync(fileURLToPath(import.meta.resolve(entry + ".json")), "utf8"));
+  if (!css.includes(tokens["--wl-color-primary"])) errors.push(brand + " 主题主色与导出 CSS 不一致");
+}
 await import("../es/common-preset.js");
 await import("../es/presets/security.js");
 await import("../es/auto.js");

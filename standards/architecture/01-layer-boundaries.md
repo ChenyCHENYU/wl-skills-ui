@@ -24,14 +24,13 @@
 | Automation | scanner/fixer/gates | 能否由确定性代码完成，还是必须由 AI/人工判断 |
 | Delivery | styles/runtime/skills/MCP | 能力通过构建产物、运行时入口、按需知识还是工具协议交付 |
 
-Profile 是这些轴的组合清单，不是新的业务逻辑层。当前三个 Profile 是
-`native-element`、`legacy-jh-element`、`legacy-jh-ag`；新增或替换表格技术时，增加 adapter/profile 并迁移规则，不得把 AG Grid 判断散落在 fixer、Skill 和样式入口中。
+Profile 组合组件能力，具体清单以 `standards/profiles.json` 为准。四种 Element 工程预设与 Robot_Admin 审计预设各自独立。品牌由主题入口决定，不能从 AG Grid、JH 或项目名称推断品牌。
 
 ## 分层边界
 
 | 层级 | 目录 | 职责 | 不允许做的事 |
 | --- | --- | --- | --- |
-| L0 Design Tokens | `design/tokens`、`styles/tokens` | 定义颜色、圆角、间距、字号、阴影等基础变量 | 不写具体组件选择器，不绑定业务组件名 |
+| L0 Design Tokens | 维护源 `scripts/design-system`，生成物 `dist/themes` 和原有令牌入口 | 定义颜色、圆角、间距、字号、阴影等基础变量 | 不写具体组件选择器，不绑定业务组件名 |
 | L1 Element Plus | `styles/element`、`skills/element` | 统一 Element Plus 原生组件视觉，作为全部封装层的基础视觉规则 | 不把 `Base*`、`jh-*`、`C_*`、AG Grid 的私有选择器混入原子层 |
 | L2 Project Vendors | `styles/vendors`、`skills/vendors` | 按 Profile adapter 覆盖 `Base*`、`jh-*`、`C_*`、自研封装或 AG Grid，使启用的实现继承同一套风格 | 不把未启用 adapter 打进产物，不重新定义品牌色体系，不覆盖 layout 骨架语义 |
 | L3 Layouts | `styles/layouts`、`skills/layouts`、`templates` | 约束列表页、树表页、表单弹窗等页面骨架 | 不改 token，不写 vendor 私有修复 |
@@ -41,37 +40,9 @@ Profile 是这些轴的组合清单，不是新的业务逻辑层。当前三个
 
 ## Tokens 与主题替换边界
 
-当前默认主题位于：
+维护者修改包内 `scripts/design-system/base.json` 与独立品牌差异文件，使用 `npm run sync:tokens` 同步 CSS、SCSS、运行时保护清单和扫描色板。已生成文件由 `npm run check:tokens` 验证。业务项目不维护副本。
 
-```text
-design/tokens/base.css
-styles/tokens/index.scss
-```
-
-这些文件是当前项目集群的默认主题源。组件样式只能引用 token，不应硬编码品牌色、表单圆角、按钮颜色、空状态颜色等可主题化变量。
-
-推荐写法：
-
-```scss
-color: var(--el-text-color-secondary, #909399);
-border-radius: var(--wk-form-control-radius, 6px);
-```
-
-不推荐写法：
-
-```scss
-color: #909399;
-border-radius: 6px;
-```
-
-未来如果不同项目集群需要切换主题，应优先增加新的 token/preset 入口，例如：
-
-```text
-design/tokens/<cluster>.css
-styles/presets/<cluster>.scss
-```
-
-而不是在 `styles/element` 或 `styles/vendors` 中追加按项目名区分的补丁选择器。
+原生主题默认 `base`，由基座统一装载，支持静态 CSS 和动态切换二选一。历史皮肤继续使用华新值，运行时保护仅处理兼容路径。在组件源码中消费 `--wl-*` 语义变量，适配器保留现有 `--el-*` 与 `--wk-*`。接入详情和验收示例见[设计体系](../../docs/design-system.md)。
 
 ## Element Plus 覆盖边界
 

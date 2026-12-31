@@ -3,7 +3,7 @@
 // 适用：el-pagination / jh-pagination
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 .el-pagination {
-  font-size: 12px;
+  font-size: var(--wl-pagination-font-size, 12px);
   gap: 2px;
 
   // 页码按钮
@@ -11,9 +11,9 @@
     border-radius: var(--el-border-radius-small) !important;
     font-size: 12px !important;
     font-weight: 400 !important;
-    min-width: 26px;
-    height: 26px;
-    line-height: 26px;
+    min-width: var(--wl-jh-pagination-height, 26px);
+    height: var(--wl-jh-pagination-height, 26px);
+    line-height: var(--wl-jh-pagination-height, 26px);
     transition: background-color 0.12s, color 0.12s;
 
     &:hover {
@@ -32,10 +32,10 @@
 
   // 省略号
   .el-pager .more {
-    font-size: 12px;
-    min-width: 26px;
-    height: 26px;
-    line-height: 26px;
+    font-size: var(--wl-pagination-font-size, 12px);
+    min-width: var(--wl-jh-pagination-height, 26px);
+    height: var(--wl-jh-pagination-height, 26px);
+    line-height: var(--wl-jh-pagination-height, 26px);
     border-radius: var(--el-border-radius-small) !important;
   }
 
@@ -43,9 +43,9 @@
   .btn-prev,
   .btn-next {
     border-radius: var(--el-border-radius-small) !important;
-    min-width: 26px;
-    height: 26px;
-    line-height: 26px;
+    min-width: var(--wl-jh-pagination-height, 26px);
+    height: var(--wl-jh-pagination-height, 26px);
+    line-height: var(--wl-jh-pagination-height, 26px);
     transition: background-color 0.12s, color 0.12s;
 
     &:hover:not(:disabled) {
@@ -58,25 +58,25 @@
 
   // "共 X 条" 文字
   .el-pagination__total {
-    font-size: 12px;
+    font-size: var(--wl-pagination-font-size, 12px);
     color: var(--el-text-color-regular);
   }
 
   // 每页条数选择
   .el-pagination__sizes .el-select__wrapper {
-    font-size: 12px;
-    height: 26px;
+    font-size: var(--wl-pagination-font-size, 12px);
+    height: var(--wl-jh-pagination-height, 26px);
     border-radius: var(--el-border-radius-small) !important;
   }
 
   // 跳页输入框
   .el-pagination__jump {
-    font-size: 12px;
+    font-size: var(--wl-pagination-font-size, 12px);
 
     .el-input__wrapper {
       border-radius: var(--el-border-radius-small) !important;
-      height: 26px;
+      height: var(--wl-jh-pagination-height, 26px);
     }
-    .el-input__inner { font-size: 12px; }
+    .el-input__inner { font-size: var(--wl-pagination-font-size, 12px); }
   }
 }

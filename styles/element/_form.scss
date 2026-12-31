@@ -4,19 +4,19 @@
 
 html body {
   --wk-form-control-radius: var(--el-border-radius-base, 6px);
-  --wk-form-control-height: 26px;
+  --wk-form-control-height: var(--wl-form-height, 26px);
   // 所有单行控件共用同一组左右内边距；旧版 jh-ui 直挂 input DOM
   // 不会继承 Element Plus wrapper 的默认 11px，需要显式补齐。
   --wk-form-control-padding-inline: 11px;
   --wk-form-number-controls-width: 24px;
-  --wk-form-font-size: 12px !important;
-  --wk-form-label-control-gap: 16px;
+  --wk-form-font-size: var(--wl-form-font-size, 12px) !important;
+  --wk-form-label-control-gap: var(--wl-form-label-gap, 16px);
   --wk-form-label-line-height: 22px;
 }
 
 #{skin.$managed-scope-selector} {
   &.el-form-item--small {
-    margin-bottom: 8px;
+    margin-bottom: var(--wl-form-gap, 8px);
   }
 
   // 解决 el-form-item 出现错误提示时底部 margin 增加的问题
@@ -52,6 +52,11 @@ html body {
   &.el-textarea__inner::placeholder,
   &.el-date-editor .el-range-input::placeholder {
     font-size: var(--wk-form-font-size, 12px) !important;
+  }
+
+  // 单值日期框外层有独立高度，须和内部输入框共用同一尺寸，避免在查询行上偏。
+  &.el-date-editor.el-input {
+    --el-input-height: var(--wk-form-control-height);
   }
 
   // 复合多标签输入把外壳复用了 .el-input__wrapper，但它需要随标签换行自然增高；

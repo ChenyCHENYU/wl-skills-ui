@@ -71,7 +71,11 @@ function walk(dir) {
 
 for (const file of walk(root)) {
   const rel = relative(root, file).replace(/\\/g, "/");
-  const content = readFileSync(file, "utf8");
+  const text = readFileSync(file, "utf8");
+  // 旧包名只允许出现在检测迁移来源的常量中，禁止作为接入建议再次出现。
+  const content = rel === "scanner/theme-entry.mjs"
+    ? text.replace('export const OLD_PACKAGE = "@agile-team/wk-skills-ui";', "")
+    : text;
   for (const { pattern, message } of forbiddenPatterns) {
     if (pattern.test(content)) errors.push(`${rel}: ${message}`);
   }

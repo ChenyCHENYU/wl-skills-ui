@@ -9,7 +9,7 @@ applyTo: "**/*.{ts,vue}"
 
 ## 核心原则
 
-1. 所有列定义用 `defineColumns()` 包裹 — 自动应用已注册字段映射，并默认让叶子列与分组表头居中；显式左右对齐优先，特殊页面可传 `{ defaultAlign: null }` 退出
+1. 所有列定义用 `defineColumns()` 包裹 — 自动应用已注册字段映射，并默认让叶子列与分组表头居中。按 R001 和 R014 确认金额、长文本、选择及操作列均居中。检查 `cellStyle.textAlign`、`headerAlign` 和自定义渲染，实测全选与行复选框中心偏差不超过 1px。共享列配置先核实复用范围再修正
 2. 操作列统一用 `renderOps([...])` — 图标按钮系统，自动分隔线 + stopPropagation
 3. 状态字段用 `renderTagNode()` / `renderClassifyTag()` — 彩色 Tag，见 tag-status/SKILL.md
 

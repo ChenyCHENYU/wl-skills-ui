@@ -13,6 +13,8 @@ description: |
 
 # wl-skills-ui
 
+主题装载、品牌定制和换肤冲突先核对基座与已有入口，再读 `skills/runtime/design-tokens/SKILL.md`。业务项目不复制主题维护源。若项目已由独立主题服务管理，保留其原有接入。
+
 Use deterministic project facts before reading or editing business source. Rules,
 severity, enabled profiles, and fixability come from machine-readable manifests;
 do not reconstruct them from memory or duplicate their wording.

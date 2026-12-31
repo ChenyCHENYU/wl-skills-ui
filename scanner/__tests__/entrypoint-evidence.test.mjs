@@ -175,3 +175,24 @@ test("CLI and MCP dry-run distinguish clean, unscanned, manual and fixable witho
     if (status === "fixable") assert.ok(cli.preview.plannedChanges > 0);
   }
 });
+
+test("原生主题与旧锁互斥，CLI 和 MCP 对路径与静态验收边界的判定一致", t => {
+  const f = fixture(t);
+  const setup = 'import { installDesignSystem } from "@agile-team/wl-skills-ui/theme"; installDesignSystem();';
+  for (const legacy of [false, true]) {
+    f.write("src/main.ts", setup + (legacy ? 'import "@agile-team/wl-skills-ui/runtime/auto";' : ""));
+    const cli = f.cli(["check", "--output", "json"]);
+    const mcp = f.mcp("wl_ui_check");
+    assert.deepEqual(cli.checks, mcp.checks);
+    assert.equal(cli.runtimeLoadVerified, false);
+    assert.equal(mcp.runtimeLoadVerified, false);
+    assert.equal(cli.checks[0].ok, !legacy);
+    assert.equal(cli.checks[1].status, "not-applicable");
+    assert.equal(cli.checks[2].status, "not-applicable");
+    assert.match(cli.checks[0].description, legacy ? /冲突/ : /base/);
+    f.write("src/Color.vue", '<template><span style="color:#3157d5"></span></template>');
+    const result = f.mcp("wl_ui_fix_dry_run", { only: "R017", target: "src/Color.vue" });
+    assert.equal(result.preview.status, legacy ? "manual-review" : "fixable");
+    assert.equal(result.preview.plannedChanges, legacy ? 0 : 1);
+  }
+});

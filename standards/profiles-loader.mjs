@@ -81,7 +81,7 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
   }
 
   const deps = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies };
-  const hasLegacy =
+  const hasLegacy = kit === "wl-jh" ||
     Boolean(deps["@jhlc/jh-ui"] || deps["common-core"] || deps["@jhlc/common-core"]);
   const hasAg =
     [
@@ -143,14 +143,16 @@ export function resolveProjectProfile({ projectRoot = ".", profile, mode } = {})
   if (hasAg) {
     return {
       profile: getProfile("legacy-jh-ag"),
-      source: "dependencies",
+      source: kit === "wl-jh" ? "kit" : "dependencies",
+      // 复用既有 AG 检查规则。只有表格依赖时不能据此选用企业皮肤。
+      agOnly: !hasLegacy,
       explicit: false,
     };
   }
 
   return {
     profile: getProfile(hasLegacy ? "legacy-jh-element" : "native-element"),
-    source: hasLegacy ? "dependencies" : "default",
+    source: kit === "wl-jh" ? "kit" : hasLegacy ? "dependencies" : "default",
     explicit: false,
   };
 }

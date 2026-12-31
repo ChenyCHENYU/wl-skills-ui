@@ -1,6 +1,6 @@
 /**
  * scanner/rules/_shared.mjs — 规则引擎公共工具
- * 所有规则文件均从此处 import 工具函数和 TOKEN_MAP
+ * 规则共享的文本解析与定位工具
  */
 
 let cachedLineText = null;
@@ -149,45 +149,6 @@ export function findTags(template, tagName) {
   cachedTagsByName.set(tagName, results);
   return results;
 }
-
-/**
- * CSS Token 映射表（hex → CSS 变量）
- * 供 R016 / R017 / R018 共同使用
- */
-export const TOKEN_MAP = {
-  "#409eff": "var(--el-color-primary)",
-  "#3a7afe": "var(--el-color-primary)",
-  "#4368ff": "var(--el-color-primary)",
-  "#2254f4": "var(--el-color-primary)",
-  "#002a8f": "var(--el-color-primary)",
-  "#1a3f9a": "var(--el-color-primary-light-1)",
-  "#3355a5": "var(--el-color-primary-light-2)",
-  "#4d6ab1": "var(--el-color-primary-light-3)",
-  "#667fbc": "var(--el-color-primary-light-4)",
-  "#8094c7": "var(--el-color-primary-light-5)",
-  "#99aad2": "var(--el-color-primary-light-6)",
-  "#b2bfdd": "var(--el-color-primary-light-7)",
-  "#ccd4e9": "var(--el-color-primary-light-8)",
-  "#e5eaf4": "var(--el-color-primary-light-9)",
-  "#002681": "var(--el-color-primary-dark-1)",
-  "#002272": "var(--el-color-primary-dark-2)",
-  "#001d64": "var(--el-color-primary-dark-3)",
-  "#001956": "var(--el-color-primary-dark-4)",
-  "#1890ff": "var(--el-color-primary)",
-  "#fb2323": "var(--el-color-danger)",
-  "#f56c6c": "var(--el-color-danger)",
-  "#bb2d3f": "var(--el-color-danger)",
-  "#f5222d": "var(--el-color-danger)",
-  "#0cc859": "var(--el-color-success)",
-  "#67c23a": "var(--el-color-success)",
-  "#52c41a": "var(--el-color-success)",
-  "#2bb268": "var(--el-color-success)",
-  "#ffaf27": "var(--el-color-warning)",
-  "#e6a23c": "var(--el-color-warning)",
-  "#faad14": "var(--el-color-warning)",
-  "#ea9a13": "var(--el-color-warning)",
-  "#ecf5ff": "var(--el-color-primary-light-9)",
-};
 
 export function attributes(text) {
   return new Map([...text.matchAll(/\s+([^\s"'<=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)]

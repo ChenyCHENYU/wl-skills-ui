@@ -13,6 +13,74 @@
   <a href="https://element-plus.org/"><img src="https://img.shields.io/badge/Vue-3.2%2B%20%7C%20Element%20Plus%202.2%2B-7053A7.svg" alt="Vue / Element Plus" /></a>
 </p>
 
+## 一套设计体系，两种交付路径
+
+平台能改时，由基座装载主题，组件读取设计变量。平台暂时不能改时，业务子应用沿用兼容皮肤。**两条路径共用包内设计令牌，同一页面只选一种。** 业务工程无需维护客户色板或复制一套样式。
+
+过去，子应用各自加载皮肤，登录后平台还可能重写颜色。主题换一次，样式表、组件覆盖、运行时保护和检查规则都要逐项核对。现在由包统一生成样式、映射及保护值，检查器会指出重复装载、未知主题和旧锁冲突。
+
+| 你的工程 | 接入位置 | 推荐做法 |
+| --- | --- | --- |
+| 普通独立应用 | 应用入口一次 | 直接使用标准 `base`，单独使用 AG Grid 也适用 |
+| 华新 JH 项目 | 已有 JH 平台依赖或 Kit 绑定 `wl-jh` | 常规初始化沿用华新兼容入口。已由基座控主题时只接入检查 |
+| 可改造的平台和自研组件库 | 基座入口与组件源头 | 基座选固定样式或动态装载器，组件消费 `--wl-*` |
+| 基座已统一装载的子应用 | 继承当前文档 | 只接入检查能力，避免再写全局样式 |
+| 同页并行的两个原生项目 | 各自已挂载的容器 | 用 `scope` 区分品牌，弹层挂回各自容器 |
+| 暂时不能改平台的华新项目 | 保留历史入口 | 沿用 JH、Base、AG Grid 等兼容适配，升级不强制换肤 |
+| Robot_Admin | 原项目主题服务 | 仅使用适用的审计规则，不注入华新主题 |
+
+### 从整页到控件，先确定哪些可以变
+
+| 位置 | 企业可定制 | 跨品牌保持一致 |
+| --- | --- | --- |
+| 整页与基座 | 主色、功能色、字体、背景、分隔与阴影 | 同一文档只设一个全局入口，子应用继承 |
+| 页面分区 | 面板圆角、查询区间距、工具栏间距 | 导航、查询、操作、列表、分页的职责与顺序 |
+| 控件与表格 | 表单字号与高度、树行高、表头及行高、分页尺寸 | 所有列表头和数据居中，包含金额、状态、序号和选择框 |
+| 反馈与状态 | 悬浮、选中、禁用和遮罩等视觉值 | 操作状态可辨识，切换主题不清空选择和查询条件 |
+
+主题源由包维护者管理。基座只选择已发布的主题，业务工程不复制变量。各项目可以锁定各自版本，升级时对照生成差异和页面样例。查看[定制、并行使用和验收步骤](docs/design-system.md)。
+
+### 主题对比示例
+
+![采购订单，标准原生主题](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-base.png)
+
+| 华新 · 基座原生装载 | 华新 · 子应用兼容 |
+| --- | --- |
+| [![华新原生](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-walsin.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-walsin.png) | [![华新兼容](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-legacy.png)](https://raw.githubusercontent.com/ChenyCHENYU/wl-skills-ui/v1.24.0/docs/images/theme-legacy.png) |
+
+以上为 Vue 与 Element Plus 浏览器实拍，使用合成采购订单。[查看大图、验收尺寸、企业定制示例和迁移步骤](docs/design-system.md)。源码仓执行 `npm run preview:themes` 后打开 `/theme.html`，可切换风格、查询、翻页或打开详情。访问 `/parallel.html` 可同时操作两个 Vue 项目，核对独立换肤、分组表头、固定选择列和弹层。
+
+**定制企业风格**　设计维护者在包源码中运行 `npm run theme:preview -- /path/to/brand.json`，只提交与标准主题不同的值。命令会生成可离线操作的 Vue 页面和差异清单，供确认效果，业务工程不落草稿。
+
+### 新项目快速开始
+
+```sh
+pnpm add @agile-team/wl-skills-ui
+pnpm exec wl-ui init --skills-only
+```
+
+只需要固定主题时，在组件库样式之后引入一份 CSS。平台已有入口的子应用跳过此步。
+
+```ts
+import '@agile-team/wl-skills-ui/theme/base.css'
+```
+
+基座需要动态切换时，使用下面的入口替代上面的主题 CSS。
+
+```ts
+import { installDesignSystem } from '@agile-team/wl-skills-ui/theme'
+
+const theme = installDesignSystem() // 默认标准主题
+// 用户在平台选择华新风格时执行 theme.setTheme('walsin')
+// 基座卸载时执行 theme.dispose()
+```
+
+单独安装依赖不会改页面。普通新工程运行 `wl-ui init` 会尝试在根 `index.html` 加载标准主题。选择 `native-element` 或仅安装 AG Grid 不会切到华新。未指定 UI 预设时，JH 平台依赖或 Kit 的 `wl-jh` 标识会选择华新兼容路径。已有主题的项目保留原入口。
+
+基座集中装载时，子应用用 `--skills-only`。基座要使用华新原生主题，可引入 `@agile-team/wl-skills-ui/theme/walsin.css` 或使用 `installDesignSystem({ theme: 'walsin' })`，两种方式选一。接入后在基座运行 `pnpm exec wl-ui check --project . --fail-on-error`，再验证登录、菜单返回及弹窗。
+
+> **升级注意**　历史路径 `design/tokens/base.css` 保留华新视觉。新增的 `theme/base.css` 是标准主题。已有项目无需改名，也不要同时加载两个入口。
+
 ## 解决什么问题
 
 | 场景 | 提供的能力 | 你能看到的结果 |
@@ -56,15 +124,15 @@ wl-ui workspace --hosts codex
 
 已有工程可先用 `wl-ui workspace sync --project <项目路径>` 预览已接入包的配置差异。确认后会执行可恢复包的本地 update，同步受管入口。仅对信任的工程和本地执行器使用确认参数。配置就绪后仍需在编辑器中实际调用验证。
 
-## 三步接入
+## 存量项目沿用原有预设
 
-以下安装示例用于 **Element Plus 项目根目录**，工具需要 Node.js 22+。
+以下是旧版样式和运行时预设的接入方式，工具需要 Node.js 22+。旧 Profile 名中的 Native 描述工程组件与布局，仍带有历史主题保护。已经选用上方基座主题的工程跳过旧样式与运行时接入。
 
 ### 1. 安装并选对模式
 
 ```bash
 pnpm add @agile-team/wl-skills-ui
-pnpm exec wl-ui init --project . --profile native-element
+pnpm exec wl-ui init --project . --profile native-element --skills-only
 ```
 
 | 模式 | Profile | 适用项目 |
@@ -110,7 +178,7 @@ pnpm exec wl-ui doctor
 
 安装清单与新任务回执统一在 `.wl-skills/state/ui/manifest.json`、`.wl-skills/state/ui/runs/`。旧清单可读取并迁移；更新只退休清单证明属于本包且未修改的贡献，保留项目指令、其他包区块、用户规则与 MCP 节点。整个安装计划失败时恢复文件与配置。`clean` 不删除项目的统一配置和历史执行证据。
 
-MCP 默认跟随 `hosts`，增加客户端后运行 `update` 即可同步接入。旧项目已保存 `"mcp": false` 时，执行一次 `pnpm exec wl-ui update --mcp` 恢复。用 `--no-mcp` 可关闭自动配置。`--skills-only` 只跳过样式接入。
+MCP 默认跟随 `hosts`，增加客户端后运行 `update` 即可同步接入。旧项目已保存 `"mcp": false` 时，执行一次 `pnpm exec wl-ui update --mcp` 恢复。用 `--no-mcp` 可关闭自动配置。`--skills-only` 跳过样式接入，后续 `update` 沿用这个选择。需要独立接入主题时重新执行 `wl-ui init`。
 
 多个客户端中只给 Gemini CLI 配置 MCP 时，将 `"gemini"` 加入 `hosts`，并设置 `"mcpHosts": ["gemini"]`。空数组不添加服务。Gemini CLI 复用共享技能目录，服务配置位于 `.gemini/settings.json`。安装器不改变用户的项目授权与工具审批。
 
@@ -120,7 +188,9 @@ ZCode 使用 `.zcode/config.json`，已有有效 `.agents/mcp.json` 回退配置
 
 确需旧式叶技能输出时，显式使用 `--integration expanded --hosts <宿主>`；`all` 仅在显式选择时生效，不作为默认安装。规则、模板与适配源继续随独立 npm 包发布，无需另装公共运行时包。
 
-### 2. 接入样式和运行时
+### 2. 核对已有的历史样式和运行时
+
+以下示例仅供已保留 `design/tokens/base.css` 的存量项目核对。已有入口无需重复添加。新项目使用前面的原生装载方式。
 
 ```scss
 // 项目全局样式入口，在项目基础样式之后引入

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { resolveThemeColors } from "./theme-colors.mjs";
 import { getRules, normalizeIssue } from "./rules/index.mjs";
 import {
   createCoverageCollector,
@@ -179,6 +180,9 @@ function runFileRules(source, fileRules, context, executions) {
         ...executeRule(rule, "check", template, relPath, lineOffset, executions, context),
       );
     }
+    if (!isVue && !source.isStyle && rule.checkScript && rule.sourceExtensions?.includes(extension)) {
+      fileIssues.push(...executeRule(rule, "checkScript", content, relPath, 0, executions, context));
+    }
     if (typeof rule.checkSource === "function" && (isVue || rule.sourceExtensions?.includes(extension))) {
       fileIssues.push(...executeRule(rule, "checkSource", content, relPath, 0, executions, isVue ? context : undefined));
     }
@@ -194,7 +198,7 @@ function runBlockRules(source, fileRules, context, executions, fileIssues) {
     for (const rule of fileRules) {
       if (typeof rule.checkStyle === "function" && (isVue || rule.sourceExtensions?.includes(extension))) {
         fileIssues.push(
-          ...executeRule(rule, "checkStyle", styleBlock.text, relPath, styleBlock.lineOffset, executions, styleBlock),
+          ...executeRule(rule, "checkStyle", styleBlock.text, relPath, styleBlock.lineOffset, executions, rule.id === "R016" ? context : styleBlock),
         );
       }
     }
@@ -240,6 +244,7 @@ export function scanFiles({
     ? createStyleResolver(projectRoot, excludeDirs, exempt, projectBoundary) : null;
   const scannedStyles = new Set(), sourceStyles = new Set();
   const layoutRules = rules.filter(rule => rule.id === "R046");
+  const colors = rules.some(rule => ["R016", "R017", "R018"].includes(rule.id)) ? resolveThemeColors(projectRoot) : null;
   function recordIssue(issue) {
     if (exempt.isExempt(issue.file, issue.rule)) exemptedIssues.push({ ...issue, exempted: true });
     else allIssues.push(issue);
@@ -267,7 +272,7 @@ export function scanFiles({
     const fileRules = indirect ? layoutRules : rules;
     const linkedStyles = isVue && styles ? styles.forPage(filePath, parsed) : [];
     if (layoutOnly?.size && !indirect) for (const style of linkedStyles) sourceStyles.add(style.path);
-    const context = { parsed, profile, projectRoot, linkedStyles };
+    const context = { parsed, profile, projectRoot, linkedStyles, colors };
     for (const issue of runFileRules(source, fileRules, context, executions)) recordIssue(issue);
   }
 

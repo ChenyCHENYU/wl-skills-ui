@@ -1,7 +1,7 @@
 {
   "name": "@agile-team/wl-skills-ui",
-  "version": "1.23.1",
-  "description": "企业级 UI 风格对齐框架 — Vue + Element Plus 双模式、任务路由与真实检查回执（tokens / element / vendors / layouts / runtime / scanner / fixer / skills）",
+  "version": "1.24.0",
+  "description": "面向 Vue 管理端的设计体系，一套令牌支持基座原生装载与历史项目兼容，提供技能、MCP、视觉检查和修复验证",
   "type": "module",
   "main": "./es/index.js",
   "types": "./es/index.d.ts",
@@ -53,7 +53,15 @@
     "./standards/*": "./standards/*",
     "./skills/*": "./skills/*",
     "./templates/*": "./templates/*",
-    "./SKILL.md": "./SKILL.md"
+    "./SKILL.md": "./SKILL.md",
+    "./theme": {
+      "types": "./es/theme.d.ts",
+      "import": "./es/theme.js"
+    },
+    "./theme/base.css": "./dist/themes/base.css",
+    "./theme/walsin.css": "./dist/themes/walsin.css",
+    "./theme/base.json": "./dist/themes/base.json",
+    "./theme/walsin.json": "./dist/themes/walsin.json"
   },
   "bin": {
     "wl-ui": "bin/wl-ui.js",
@@ -61,11 +69,11 @@
     "wl-ui-mcp": "mcp/server.js"
   },
   "scripts": {
-    "build": "tsup && npm run sync:tokens",
-    "sync:tokens": "node -e \"import('fs').then(fs=>fs.copyFileSync('design/tokens/base.css','dist/tokens.css'))\"",
+    "build": "npm run sync:tokens && tsup",
+    "sync:tokens": "node scripts/generate-themes.mjs",
     "test": "node --test scanner/__tests__/*.test.mjs runtime/__tests__/*.test.mjs bin/__tests__/*.test.mjs",
     "test:visual": "playwright test --config tests/visual/playwright.config.ts",
-    "test:visual:contracts": "playwright test --config tests/visual/playwright.config.ts tests/visual/specs/browser-compat.spec.ts tests/visual/specs/scroll-lifecycle.spec.ts tests/visual/specs/scrollbar-contract.spec.ts tests/visual/specs/robot.spec.ts tests/visual/specs/layout-evidence.spec.ts",
+    "test:visual:contracts": "playwright test --config tests/visual/playwright.config.ts tests/visual/specs/browser-compat.spec.ts tests/visual/specs/scroll-lifecycle.spec.ts tests/visual/specs/scrollbar-contract.spec.ts tests/visual/specs/robot.spec.ts tests/visual/specs/layout-evidence.spec.ts tests/visual/specs/theme.spec.ts tests/visual/specs/ag-grid-selection-alignment.spec.ts",
     "test:visual:ui": "playwright test --config tests/visual/playwright.config.ts --ui",
     "test:visual:update": "playwright test --config tests/visual/playwright.config.ts --update-snapshots",
     "check:scss": "node scripts/check-scss.mjs",
@@ -80,7 +88,7 @@
     "lint": "eslint . --cache --cache-location .eslintcache --max-warnings 0",
     "typecheck": "tsc -p tsconfig.check.json",
     "verify:package": "node scripts/verify-package.mjs",
-    "verify": "npm run support:check && npm run lint && npm run typecheck && npm run test:coverage && npm run check:scss && npm run check:compat && npm run docs:check && npm run build && npm run verify:package",
+    "verify": "npm run check:tokens && npm run support:check && npm run lint && npm run typecheck && npm run test:coverage && npm run check:scss && npm run check:compat && npm run docs:check && npm run build && npm run verify:package",
     "pack:dry": "npm pack --dry-run --ignore-scripts",
     "release:check": "npm run verify && npm run test:visual:contracts && npm run pack:dry",
     "prepublishOnly": "npm run support:check && npm run support:pack-check && npm run release:check",
@@ -88,11 +96,20 @@
     "benchmark:runtime": "node scripts/benchmark-observer-hub.mjs",
     "support:check": "node bin/shared-support-check.cjs",
     "compatibility:check": "node scripts/compatibility-check.cjs",
-    "support:pack-check": "node scripts/pack-integrity-check.cjs"
+    "support:pack-check": "node scripts/pack-integrity-check.cjs",
+    "check:tokens": "node scripts/generate-themes.mjs --check",
+    "preview:themes": "vite --config tests/visual/vite.config.ts",
+    "theme:preview": "node scripts/generate-themes.mjs --preview"
   },
   "files": [
     "assets/",
-    "dist",
+    "dist/*.scss",
+    "dist/tokens.css",
+    "dist/theme-ids.json",
+    "dist/themes/base.json",
+    "dist/themes/base.css",
+    "dist/themes/walsin.json",
+    "dist/themes/walsin.css",
     "es",
     "runtime/vite",
     "scanner/*.mjs",
@@ -100,7 +117,8 @@
     "standards",
     "styles",
     "design",
-    "docs",
+    "docs/*.md",
+    "docs/*.txt",
     "skills",
     "templates",
     "bin",

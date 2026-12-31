@@ -31,6 +31,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import atomic from "./atomic-write.cjs";
 import { taskGateway } from "./task-gateway.mjs";
+import { inspectThemeEntries, themeDiagnosis } from "../scanner/theme-entry.mjs";
 import hostProfiles from "./host-profiles.cjs";
 import integrationPolicy from "./project-integration.cjs";
 import projectScope from "./project-scope.cjs";
@@ -197,9 +198,10 @@ if (subcommand === "init" || subcommand === "update") {
   });
   const profile = profileResolution.profile;
   const mode = profile.mode;
-  const skillsOnly = mode === "audit" || values["skills-only"];
-
   const manifest = prepareMcpManifest(projectRoot, readManifest(projectRoot));
+  // 基座统一加载的子应用在后续同步宿主时也应保持只接入技能。
+  const skillsOnly = mode === "audit" || values["skills-only"] ||
+    (subcommand === "update" && manifest?.skillsOnly === true);
   if (!manifest && [MANIFEST_NAME, LEGACY_MANIFEST_NAME].some((rel) => existsSync(join(projectRoot, rel)))) {
     throw new Error("本包安装清单无效或路径不安全，已保留原文件且未写入；请先修复清单再更新。");
   }
@@ -218,7 +220,7 @@ if (subcommand === "init" || subcommand === "update") {
   integrationPolicy.readProjectConfig(projectRoot);
   console.log(`\n[wl-ui ${subcommand}] 目标项目：${projectRoot}`);
   console.log(
-    `[wl-ui ${subcommand}] 模式：${mode === "audit" ? "静态审计" : mode === "skin" ? "化妆 (skin)" : "原生 (native)"}`,
+    `[wl-ui ${subcommand}] 检查模式：${profileResolution.agOnly ? "AG Grid" : mode === "audit" ? "静态审计" : mode === "skin" ? "兼容 (skin)" : "原生 (native)"}`,
   );
   console.log(
     `[wl-ui ${subcommand}] Profile：${profile.id} (${profileResolution.source})`,
@@ -250,7 +252,7 @@ if (subcommand === "init" || subcommand === "update") {
     if (policy.integration === "expanded") installSupportFiles({ projectRoot, dryRun, state, profile });
     retireContributions({ projectRoot, desired: new Set(paths), state, dryRun });
     applyMcpInstall(projectRoot, mcpPlan, state, dryRun);
-    installProfileConfig({
+    if (!profileResolution.agOnly) installProfileConfig({
       projectRoot,
       profile,
       source: profileResolution.source,
@@ -261,7 +263,10 @@ if (subcommand === "init" || subcommand === "update") {
 
     // 3. 安装接入配置（非 --skills-only 时）
     if (!skillsOnly) {
-      installStyleSetup({ projectRoot, mode, profile, dryRun, state });
+      installStyleSetup({ projectRoot, mode, profile, dryRun, state,
+        standardProfile: profile.id === "native-element" || profileResolution.agOnly,
+        updating: subcommand === "update",
+      });
     }
 
     if (!dryRun) {
@@ -273,6 +278,7 @@ if (subcommand === "init" || subcommand === "update") {
         editor: editors.join(","),
         editors,
         mode,
+        ...(skillsOnly ? { skillsOnly: true } : {}),
         // 仅显式 --profile 的安装才把 profile 固化进清单；
         // 自动识别的安装不写该字段，避免清单反过来触发严格校验。
         ...(profileResolution.explicit ? { profile: profile.id } : {}),
@@ -309,7 +315,7 @@ if (subcommand === "init" || subcommand === "update") {
   console.log("下一步：");
   if (mode === "audit") {
     console.log("  bun run wl-ui scan --target src --output summary");
-  } else if (mode === "skin") {
+  } else if (mode === "skin" && !profileResolution.agOnly) {
     console.log(`  npx wl-ui scan --target src --profile ${profile.id} --output summary`);
   } else {
     console.log("  npx wl-ui check --project . # 验证接入完整性");
@@ -682,11 +688,24 @@ function installProfileConfig({ projectRoot, profile, source, owned, dryRun, sta
 }
 
 /** 接入配置引导（tokens.css + styles import）按 mode 推荐不同 presets */
-function installStyleSetup({ projectRoot, mode = "native", profile, dryRun, state }) {
+function installStyleSetup({ projectRoot, mode = "native", profile, dryRun, state, standardProfile, updating }) {
   console.log("[wl-ui init] 检查样式接入配置...\n");
 
-  const tokensHref =
-    "/node_modules/@agile-team/wl-skills-ui/design/tokens/base.css";
+  const entry = inspectThemeEntries(projectRoot);
+  const diagnosis = themeDiagnosis(entry);
+  if (diagnosis) {
+    console.log("  " + diagnosis.description, diagnosis.suggestion);
+    console.log("  保留现有入口，跳过旧版令牌与主题锁接入。请用 wl-ui check 复核。");
+    return;
+  }
+  // 已有入口优先。技术预设不应使普通 Element 或 AG 项目被绑定到华新。
+  const standard = standardProfile && !entry.lock && !entry.legacy && !entry.styles.length;
+  if (standard && updating) {
+    console.log("  未发现旧样式入口，更新保留现状。继承基座无需配置，独立应用需要标准主题可运行 wl-ui init。");
+    return;
+  }
+  const tokensHref = "/node_modules/@agile-team/wl-skills-ui/" +
+    (standard ? "dist/themes/base.css" : "design/tokens/base.css");
   const stylesEntry = `@agile-team/wl-skills-ui/${
     profile?.stylePreset || "styles/presets/native-element"
   }`;
@@ -697,7 +716,9 @@ function installStyleSetup({ projectRoot, mode = "native", profile, dryRun, stat
     join(projectRoot, "public", "index.html"),
   ].filter((f) => existsSync(f));
 
+  let inserted = false;
   for (const htmlFile of htmlFiles) {
+    if (standard && htmlFile !== join(projectRoot, "index.html")) continue;
     const content = readFileSync(htmlFile, "utf8");
     const rel = relative(projectRoot, htmlFile).replace(/\\/g, "/");
     if (!validMarkers(content, HTML_START, HTML_END)) {
@@ -721,9 +742,18 @@ function installStyleSetup({ projectRoot, mode = "native", profile, dryRun, stat
     const updated = content.replace("</head>", `${block}\n  </head>`);
     if (dryRun) console.log(`  [dry-run] 追加 tokens link → ${rel}`);
     else atomicWriteFile(safeFile(projectRoot, rel), updated);
+    inserted = true;
     state.contributions[rel] = { kind: "html-tokens", installedHash: contentHash(block), suffix: "\n  " };
   }
 
+  if (standard) {
+    console.log(inserted
+      ? "  标准主题 base 由根入口静态加载，构建后请核对页面与产物路径。无需旧版皮肤和主题锁。"
+      : "  未自动写入主题。独立工程可在应用入口引入 @agile-team/wl-skills-ui/theme/base.css，已有基座时直接继承。");
+    return;
+  }
+
+  console.log("  华新兼容主题沿用 design/tokens/base.css，请勿叠加第二套全局主题。");
   // 提示 SCSS 接入（不自动修改，避免破坏现有样式顺序）
   console.log(`
   ⚠️  请手动在全局 SCSS 入口（main.scss 或 index.scss）添加：
@@ -1432,7 +1462,7 @@ wl-ui — @agile-team/wl-skills-ui 统一 CLI v${PKG.version}
   --exempt        豁免配置文件路径（默认 .wl-exempt.json）
   --dry-run       预览模式，不实际写入文件
   --no-snapshot   fix 时跳过快照创建
-  --skills-only   跳过样式接入，保留技能和 MCP。只接入技能可加 --no-mcp
+  --skills-only   跳过样式接入，后续 update 沿用此选择，重新 init 可恢复。保留技能和 MCP。只接入技能可加 --no-mcp
   --force         update 时强制覆盖同版本安装
 
 示例：

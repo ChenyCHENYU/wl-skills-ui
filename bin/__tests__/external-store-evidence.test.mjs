@@ -12,7 +12,7 @@ test("external workspace store keeps own rule and execution evidence fresh or ex
   const physical = join(temporary, "workspace/node_modules/.pnpm/ui-fixture/node_modules/@agile-team/wl-skills-ui");
   try {
     mkdirSync(project, { recursive: true });mkdirSync(physical, { recursive: true });
-    for (const file of ["bin", "scanner", "standards", "skills", "mcp", "SKILL.md", "package.json"]) cpSync(join(repo, file), join(physical, file), { recursive: true });
+    for (const file of ["bin", "scanner", "dist", "standards", "skills", "mcp", "SKILL.md", "package.json"]) cpSync(join(repo, file), join(physical, file), { recursive: true });
     const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
     writeFileSync(join(project, "package.json"), JSON.stringify({ private: true, devDependencies: { [pkg.name]: pkg.version, vue: "^3.4.0" } }));
     const logical = join(project, "node_modules", pkg.name);
@@ -30,6 +30,9 @@ test("external workspace store keeps own rule and execution evidence fresh or ex
     assert.equal(incomplete.entryReadiness, "incomplete");
     assert.equal(incomplete.skills.find(item => item.path.endsWith("/element/el-form/SKILL.md")).status, "missing");
     renameSync(`${skill}.absent`, skill);
+    const entry = join(project, "src/main.ts");
+    const standard = 'import "@agile-team/wl-skills-ui/theme/base.css";';
+    writeFileSync(entry, standard);
     const plan = JSON.parse(run(["task", "检查表单样式", "--target", "src/Form.vue", "--json", "--run-id", "external-store"]));
     assert.equal(plan.ready, true);assert.deepEqual(plan.selectedSkills, ["element/el-form"]);
     const status = () => JSON.parse(run(["status", "--run-id", plan.runId, "--json"]));
@@ -38,6 +41,11 @@ test("external workspace store keeps own rule and execution evidence fresh or ex
     assert.ok(snapshot.targets.includes(`node_modules/${pkg.name}/standards/rules.json`));
     assert.ok(snapshot.targets.includes(`node_modules/${pkg.name}/scanner/rules`));
     run(["scan", "--target", "src/Form.vue", "--run-id", plan.runId, "--output", "summary"]);
+    assert.equal(status().stale, false);
+    assert.ok(snapshot.targets.includes(`node_modules/${pkg.name}/dist/themes`));
+    writeFileSync(entry, standard.replace("base.css", "walsin.css"));
+    assert.equal(status().stale, true);
+    writeFileSync(entry, standard);
     assert.equal(status().stale, false);
     const rules = join(physical, "standards/rules.json");const original = readFileSync(rules);
     appendFileSync(rules, "\n");assert.equal(status().planStale, true);assert.equal(status().stale, true);

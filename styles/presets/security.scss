@@ -1,5 +1,5 @@
 // styles/presets/security.scss — 安防模块样式预设
-// 基于 skin 模式（L0 + L1 + L2），主色跟随统一 PPT 规范
+// 基于 skin 模式（L0 + L1 + L2），直接复用华新主题，避免在安防模块重复声明色板
 //
 // 适用场景：
 //   - wl-ui-security 项目接入 skills-ui
@@ -11,28 +11,3 @@
 @forward '../tokens/index';
 @forward '../element/index';
 @forward '../vendors/index';
-
-:root body {
-  --el-color-primary: #002a8f !important;
-  --el-color-primary-rgb: 0, 42, 143 !important;
-  --el-color-primary-light-1: #1a3f9a !important;
-  --el-color-primary-light-2: #3355a5 !important;
-  --el-color-primary-light-3: #4d6ab1 !important;
-  --el-color-primary-light-4: #667fbc !important;
-  --el-color-primary-light-5: #8094c7 !important;
-  --el-color-primary-light-6: #99aad2 !important;
-  --el-color-primary-light-7: #b2bfdd !important;
-  --el-color-primary-light-8: #ccd4e9 !important;
-  --el-color-primary-light-9: #e5eaf4 !important;
-  --el-color-primary-dark-1: #002681 !important;
-  --el-color-primary-dark-2: #002272 !important;
-  --el-color-primary-dark-3: #001d64 !important;
-  --el-color-primary-dark-4: #001956 !important;
-
-  --el-color-danger: #bb2d3f !important;
-  --el-color-danger-light-3: #d16b78 !important;
-  --el-color-danger-light-5: #dd969f !important;
-  --el-color-danger-light-7: #e8c0c5 !important;
-  --el-color-danger-light-8: #f0d5d9 !important;
-  --el-color-danger-light-9: #f7eaec !important;
-}

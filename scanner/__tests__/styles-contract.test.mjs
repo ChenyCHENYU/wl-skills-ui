@@ -17,7 +17,7 @@ describe("表单样式契约", () => {
   const scope = read("styles/_scope.scss");
 
   it("业务表单字号统一为 12px，且保留定制页豁免", () => {
-    assert.match(form, /--wk-form-font-size:\s*12px\s*!important/);
+    assert.match(form, /--wk-form-font-size:\s*var\(--wl-form-font-size, 12px\)\s*!important/);
     for (const selector of [
       "&.el-form-item__label",
       "&.el-input__inner",

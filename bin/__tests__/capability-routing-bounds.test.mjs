@@ -137,3 +137,21 @@ test("主题切换后的可读性问题指向设计变量，保留询问、排�
     assert.equal(result.requiredRules.includes("R016"), false, task);
   }
 });
+
+test("基座主题和旧主题锁指向令牌技能，不干预 Robot 的审计路径", () => {
+  for (const task of ["平台接入原生主题装载器", "检查基座换肤后主题锁冲突", "新项目使用默认主题", "切换公司设计体系"]) {
+    const targets = ["src/Page.vue"];
+    const route = profile => decideTask({ task, targets, profile });
+    assert.deepEqual(route("native-element").selectedSkills, ["runtime/design-tokens"], task);
+    const inspect = decideTask({ task: "检查" + task, targets, profile: "native-element" });
+    assert.ok(inspect.requiredChecks.includes("I001"), task);
+    assert.ok(!route("robot-admin").requiredChecks.includes("I001"));
+    assert.ok(!route("robot-admin").selectedSkills.includes("runtime/design-tokens"));
+  }
+});
+
+test("普通颜色检查无需主题装载验收", () => {
+  const result = decideTask({ task: "检查颜色硬编码", targets: ["src/Page.vue"], profile: "native-element" });
+  assert.deepEqual(result.selectedSkills, ["runtime/design-tokens"]);
+  assert.ok(!result.requiredChecks.includes("I001"));
+});

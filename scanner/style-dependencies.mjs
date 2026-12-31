@@ -52,7 +52,7 @@ function visitLazyImports(program, visit) {
 const STYLE_IMPORT_SPECIFIER = String.raw`url\(\s*(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s)]+)\s*\)|"[^"\r\n]+"|'[^'\r\n]+'`;
 const STYLE_IMPORT_TOKENS = new RegExp(String.raw`\/\*[\s\S]*?\*\/|(?<![:\w])\/\/[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@(?:use|forward|import)\s+((?:${STYLE_IMPORT_SPECIFIER})(?:\s*,\s*(?:${STYLE_IMPORT_SPECIFIER}))*)`, "gi");
 
-function stylesheetImports(source) {
+export function stylesheetImports(source) {
   return [...source.matchAll(STYLE_IMPORT_TOKENS)].flatMap(token => token[1] ? [...token[1].matchAll(/"([^"\r\n]+)"|'([^'\r\n]+)'|url\(\s*([^\s"')]+)/gi)]
     .map(match => match[1] || match[2] || match[3]) : []);
 }

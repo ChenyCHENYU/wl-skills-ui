@@ -16,7 +16,7 @@ export const UI_CONTRACT_SCHEMA = "wl-ui-contract.v1";
 
 const COMPONENTS = [
   { pattern: /<BaseTable\b|<base-table\b/g, family: "table", implementation: "BaseTable" },
-  { pattern: /<el-table\b/g, family: "table", implementation: "ElementTable" },
+  { pattern: /<(?:el-table|ElTable)(?=[\s/>])/g, family: "table", implementation: "ElementTable" },
   { pattern: /<ag-grid(?:-vue3)?\b/g, family: "table", implementation: "AGGrid" },
   { pattern: /<BaseQuery\b|<base-query\b/g, family: "query", implementation: "BaseQuery" },
   { pattern: /<el-form\b/g, family: "form", implementation: "ElementForm" },
@@ -114,7 +114,7 @@ function actionLocation(template, index) {
   const prefix = template.slice(Math.max(0, index - 800), index).toLowerCase();
   if (/(toolbar|operation-bar|table-tools|base-toolbar)[^<]*$/.test(prefix)) return "toolbar";
   if (/<el-dialog\b[\s\S]*$/i.test(prefix)) return "dialog";
-  if (/<el-table-column\b[\s\S]*$/i.test(prefix)) return "table-row";
+  if (/<(?:el-table-column|ElTableColumn)\b[\s\S]*$/i.test(prefix)) return "table-row";
   if (/<el-form\b[\s\S]*$/i.test(prefix)) return "form";
   return "page";
 }
@@ -144,7 +144,7 @@ function inferRegions(template, coverage) {
   const regions = [];
   if (/<BaseQuery\b|<base-query\b|<el-form\b/.test(template)) regions.push("query");
   if (/<BaseToolbar\b|<base-toolbar\b|toolbar|operation-bar|table-tools/i.test(template)) regions.push("toolbar");
-  if (/<BaseTable\b|<base-table\b|<el-table\b|<ag-grid/i.test(template)) regions.push("table");
+  if (/<BaseTable\b|<base-table\b|<(?:el-table|ElTable)(?=[\s/>])|<ag-grid/i.test(template)) regions.push("table");
   if (/<el-pagination\b|<jh-pagination\b|\bpagination\b/i.test(template)) regions.push("pagination");
   if (/<el-dialog\b/.test(template)) regions.push("dialog");
   if (/<el-drawer\b/.test(template)) regions.push("drawer");
@@ -183,7 +183,7 @@ function observedRules(parsed, rules) {
 
 function requiredRules(template, components, actions) {
   const required = [];
-  if (components.some((item) => item.family === "table")) required.push("R001", "R002");
+  if (components.some((item) => item.family === "table")) required.push("R001", "R002", "R014");
   if (actions.length > 0) required.push("R005", "R041");
   if (/<el-(?:input|select|date-picker|time-picker)\b/.test(template)) required.push("R006");
   if (/<el-(?:date-picker|time-picker)\b/.test(template)) required.push("R007", "R042");

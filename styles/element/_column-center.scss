@@ -1,0 +1,10 @@
+/* R001。仅约束表头和数据格。展开区、表单、树缩进与既有显式方向仍由各自组件处理。 */
+:root body .el-table :is(th, td).el-table__cell:not(.is-left, .is-right, .el-table__expanded-cell),
+:root body .el-table :is(th, td).el-table__cell:not(.is-left, .is-right, .el-table__expanded-cell) > .cell {
+  text-align: center;
+  justify-content: center;
+}
+/* Tooltip 内联宽度比列窄，左右均分剩余空间，保留组件的溢出测量。 */
+:root body .el-table td.el-table__cell:not(.is-left, .is-right, .el-table__expanded-cell) > .cell.el-tooltip {
+  margin-inline: auto;
+}

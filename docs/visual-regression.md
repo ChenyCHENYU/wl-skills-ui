@@ -22,7 +22,7 @@
 - 表格选中行柔和状态色、BaseToolbar 分裂按钮与定制区域豁免。
 - common-core `jh-input-number` 与普通表单控件同高，保留 `textAlign` 和 controls，且只有
   复合根绘制状态边框。
-- AG Grid 焦点单元格四边描边完整，`align/headerAlign` 继续由 BaseTable/AG Grid 列配置决定。
+- AG Grid 焦点单元格四边描边完整，BaseTable/AG Grid 业务列按 R001、R014 核对表头与内容居中，固定选择列和全选框水平同轴误差不超过 1px。
 - 受管 Element Table、BaseTable 与 AG Grid 使用同一中英文数字字体链；计算样式契约分别
   在 Windows Edge 和 Google Chrome 运行，像素截图仍只维护一套 Edge 基准。
 

@@ -231,22 +231,21 @@ if (subcommand === "init") {
   }
   console.log(`# wl-skills-ui 接入指引
 
-1. 安装依赖：
-   pnpm add @agile-team/wl-skills-ui
+安装后按部署方式二选一。基座已装载主题时，子应用直接继承。
 
-2. 在 index.html <head> 最先加载 tokens.css：
-   <link rel="stylesheet" href="/node_modules/@agile-team/wl-skills-ui/design/tokens/base.css" />
+原生接入（新项目）
+   由基座在入口调用一次，默认使用 base。
+   import { installDesignSystem } from '@agile-team/wl-skills-ui/theme';
+   const design = installDesignSystem();
+   需要切换时调用 design.setTheme('walsin')。固定主题也可改用 /theme/base.css。
 
-3. 在全局 SCSS 入口（如 src/assets/style/main.scss）追加：
+兼容接入（旧项目）
+   全局 SCSS 预设自带令牌，保留现有接入时无需重复引入。
    @use '@agile-team/wl-skills-ui/${activeProfile.stylePreset}' as *;
-
-4. 在 src/main.ts 中安装 Profile 对应的包级保护：
    import '@agile-team/wl-skills-ui/${activeProfile.runtimePreset}';
+   以上旧入口不能与原生主题同时装载。
 
-5. 业务列定义改用 defineColumns：
-   import { defineColumns, renderOps } from '@agile-team/wl-skills-ui/runtime';
-
-6. 验证：
+检查入口和页面
    npx wl-ui check --project .
    npx wl-ui scan --target src --profile ${activeProfile.id} --output summary
 `);

@@ -52,14 +52,9 @@ ag-grid 内部按变量计算分组行高与各行 `top` 定位，强制 height 
 
 ---
 
-## 3. 表头/内容默认居中，属性可退出
+## 3. 表头和数据共用居中轴
 
-**约定**：列定义不写 `align` 时默认表头+内容居中；显式声明 `align: "left"` 等以列为准。
-
-**固化**：业务统一入口 `defineColumns(cols)` 默认补齐居中，并将叶子列、分组表头、
-嵌套 renderer 和已有 `headerClass/cellStyle` 合并到同一对齐轴；显式 left/right 与动态
-`textAlign` 优先。特殊页面用 `defineColumns(cols, { defaultAlign: null })` 退出。
-底层 `normalizeColumnAlignments(cols)` 仍只桥接显式声明，保持独立 API 向后兼容。
+遵循[表格列 R001 与 R014](01-table.md)。业务表格使用 `defineColumns(cols)`，保留默认居中。显式方向、动态 `cellStyle` 和关闭默认补齐的历史接口仍能影响渲染。迁移时需检查这些配置、分组列和自定义 renderer，并在浏览器测量最终位置。仅改变品牌颜色时对齐规则不变。
 
 ---
 

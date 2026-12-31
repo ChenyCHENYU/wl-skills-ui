@@ -2,6 +2,7 @@ import { defineConfig } from "tsup";
 
 export default defineConfig({
   entry: {
+    theme: "runtime/theme.ts",
     index: "runtime/index.ts",
     auto: "runtime/auto.ts",
     "common-preset": "runtime/presets/common.ts",

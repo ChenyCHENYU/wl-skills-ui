@@ -140,12 +140,14 @@
       "id": "R001",
       "category": "table",
       "severity": "error",
-      "title": "el-table-column 必须 align=\"center\"",
-      "rationale": "项目集群所有表格列默认居中对齐；备注/标准等长文本列可显式 align=\"left\"。",
-      "appliesTo": ["el-table-column"],
+      "title": "表格数据单元格统一居中",
+      "rationale": "金额、长文本和操作等列表数据均默认居中。长文本通过省略和悬停提示查看，不以改为左对齐代替。",
+      "appliesTo": ["el-table-column", "ElTableColumn", "defineColumns"],
+      "sourceExtensions": [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"],
       "autoFixable": true,
+      "manualReason": "仅修复原生列缺省或明确的静态偏移。defineColumns 可能复用配置，只提示核对。",
       "scanner": "scanner/rules/table.mjs",
-      "skills": ["element/el-table", "vendors/base-table"]
+      "skills": ["element/el-table", "vendors/base-table", "vendors/ag-grid"]
     },
     {
       "id": "R002",
@@ -361,12 +363,14 @@
       "id": "R014",
       "category": "table",
       "severity": "warning",
-      "title": "selection 列必须 header-align=\"center\"",
-      "rationale": "selection 列默认 header 不居中，会导致表头复选框偏移。",
-      "appliesTo": ["el-table-column[type=selection]"],
+      "title": "表头与数据单元格统一居中",
+      "rationale": "普通列表头可继承正文居中，显式配置不得造成偏移。选择列需显式让表头复选框居中。",
+      "appliesTo": ["el-table-column", "ElTableColumn", "defineColumns"],
+      "sourceExtensions": [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"],
       "autoFixable": true,
+      "manualReason": "仅修复原生列缺省或明确的静态偏移。defineColumns 可能复用配置，只提示核对。",
       "scanner": "scanner/rules/table.mjs",
-      "skills": ["element/el-table"]
+      "skills": ["element/el-table", "vendors/base-table", "vendors/ag-grid"]
     },
     {
       "id": "R015",

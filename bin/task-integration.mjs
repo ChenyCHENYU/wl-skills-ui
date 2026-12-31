@@ -12,6 +12,7 @@ import { getRules } from "../scanner/rules/index.mjs";
 import { sourceExtensions } from "../scanner/engine.mjs";
 import { createProjectBoundary } from "../scanner/project-boundary.mjs";
 import { parseVueSfc } from "../scanner/sfc-parser.mjs";
+import { themeEvidencePaths } from "../scanner/theme-entry.mjs";
 import { integrationCheckStatus } from "../scanner/integration.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -132,8 +133,8 @@ export function taskOptions(projectRoot, extra = {}) {
       return JSON.stringify([group, record.summary?.profile, targets]);
     },
     ruleFiles: projectEvidencePaths(actualRoot, ["standards/rules.json", "standards/profiles.json", "bin/task-triggers.json",
-      "bin/task-integration.mjs", "bin/browser.mjs", "bin/browser-layout.mjs", "scanner/index.mjs", "scanner/fix.mjs", "scanner/engine.mjs", "scanner/sfc-parser.mjs", "scanner/style-dependencies.mjs", "scanner/rules"].map(file => join(root, file))),
-    configFiles: projectEvidencePaths(actualRoot, ["package.json", ".wl-skills/config.json", ".wl-ui-profile.json", ".wl-skills/state/ui/manifest.json", ".wl-skills-ui-manifest.json", ".wl-exempt.json"].map((rel) => join(actualRoot, rel))),
+      "bin/task-integration.mjs", "bin/browser.mjs", "bin/browser-layout.mjs", "scanner/index.mjs", "scanner/fix.mjs", "scanner/engine.mjs", "scanner/sfc-parser.mjs", "scanner/style-dependencies.mjs", "scanner/rules", "scanner/theme-entry.mjs", "scanner/theme-colors.mjs", "dist/theme-ids.json", "dist/themes"].map(file => join(root, file))),
+    configFiles: projectEvidencePaths(actualRoot, ["package.json", ".wl-skills/config.json", ".wl-ui-profile.json", ".wl-skills/state/ui/manifest.json", ".wl-skills-ui-manifest.json", ".wl-exempt.json"].map((rel) => join(actualRoot, rel)).concat(themeEvidencePaths(actualRoot))),
     scopeFileRelevant(file, plan) {
       if (plan.targets.some(target => resolve(actualRoot, target) === resolve(actualRoot, file))) return true;
       const rules = (plan.decision?.requiredRules || []).map(id => callbacks.get(id)).filter(Boolean);
@@ -293,7 +294,10 @@ export function decideTask(input) {
   if (input.skill && !catalog.some((skill) => skill.id === input.skill)) return capabilityGap(decision, `本包未发布专项 Skill：${input.skill}`);
   if (POLICY.unsupportedIntents.some((intent) => taskIntent.phraseMatches(input.task, intent))) return capabilityGap(decision, "本包没有图像生成或设计稿导出的执行器");
   if (decision.action?.checksAllowed && decision.applicable && ["matched", "baseline"].includes(decision.status)) {
-    decision.requiredChecks = [...new Set([...decision.requiredChecks, ...submissionChecks(active)])];
+    // 入口由 check / wl_ui_check 取证。普通颜色或字体任务只要求源文件扫描。
+    const themeEntry = decision.selectedSkills.includes("runtime/design-tokens") &&
+      /installDesignSystem|基座换肤|多品牌并行|容器换肤|主题(?:隔离|装载|锁|入口|接入|冲突)|(?:原生|默认|品牌)主题|切换.{0,8}设计体系/i.test(active);
+    decision.requiredChecks = [...new Set([...decision.requiredChecks, ...(themeEntry ? ["I001"] : []), ...submissionChecks(active)])];
   }
   return decision;
 }

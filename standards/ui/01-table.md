@@ -6,22 +6,18 @@
 
 ---
 
-## 规则 R001：所有列必须居中对齐
+## 规则 R001 与 R014　表头和列表内容统一居中
+
+R001 检查数据格，R014 单独检查表头。标准和华新都要求**每一列的表头、数据各自在列宽内水平居中**，包括金额、日期、长文本、状态、序号、选择及操作。长文本优先按 R039 省略并提供完整内容，不改变对齐方向。固定列的 `fixed="left"` 只决定位置。
 
 ```vue
-<!-- ❌ 错误：缺少 align -->
-<el-table-column label="状态" prop="status" />
-
-<!-- ✅ 正确 -->
-<el-table-column label="状态" prop="status" align="center" />
+<el-table-column type="selection" width="55" fixed="left" align="center" header-align="center" />
+<el-table-column prop="amount" label="金额" align="center" header-align="center" show-overflow-tooltip />
 ```
 
-**例外**：内容为长文本描述（如“备注”、“标准内容”）的列可使用 `align="left"`，但需显式标注，不可省略。
-
-BaseTable / AG Grid 推荐统一通过 `defineColumns()`：未声明时默认让叶子列和分组表头居中，
-显式 left/right 或动态 `cellStyle.textAlign` 优先，传 `{ defaultAlign: null }` 可退出。
-runtime 会把对齐桥接为共享 AG Grid 适配层可执行的 `cellStyle/cellClass/headerClass`，
-并合并已有业务 class；Element Table 的显式 `is-center` 同时统一文本轴与 flex 轴。
+- Element Plus 的普通表头允许继承居中的正文。新建页面建议明确写出两项。仅指定 `header-align` 无法使正文居中，选择列必须同时指定两项。
+- BaseTable / AG Grid 经 `defineColumns()` 补齐叶子列和分组表头的居中配置。不要把 `align`、`headerAlign` 或 `cellStyle.textAlign` 写成其他方向。已有底层接口兼容显式配置，静态偏移需要核对来源并修正，动态回调与共享配置需要运行时测量。
+- 在浏览器逐列核对文本、链接、标签和选择框的中心与对应单元格中心。全选框与行复选框也须同轴，水平偏差不超过 1px。复测固定列、分组表头、翻页、列宽变化及换肤。不要把规则套到树缩进、展开详情、表单标签及编辑器内部。
 
 表格进入编辑态时，仅 `.editable-cell` / `.always-editable-cell` / `.ag-cell-inline-editing` 退出普通文本单元格的左右 padding，让 editor 使用完整单元格宽度；非编辑列仍保留标准留白。
 
